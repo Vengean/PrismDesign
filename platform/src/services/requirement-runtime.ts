@@ -1,4 +1,5 @@
-import {workspaceEditorEntrypoint,editorReadyProgram} from './workspace-editor.js';
+import {workspaceEditorEntrypoint,workspaceServiceEntrypoint,editorReadyProgram} from './workspace-editor.js';
+import {prepareWorkspaceRepositoriesProgram} from './workspace-repositories.js';
 import {runtimeResourceNames} from './runtime-identity.js';
 import {assertRuntimeChangeAllowed,assertWorkspaceIdle,workspaceEvents,releaseInterruptedRun,withWorkspaceGate} from './workspace-lock.js';
 import {containerEngine} from './container-engine.js';
@@ -84,7 +85,7 @@ export async function startRuntime(id:string):Promise<void> {
 async function prepareRuntime(id:string,editing=false) {
   const {r,config}=(await configFor(id));
   if(projectAuth.isBusy(r.project_id))throw Error('项目登录操作正在进行，请先关闭登录终端');
-  const sourceRepos=r.release_id?(await getDb().prepare('SELECT repo_name AS name,url FROM requirement_repositories WHERE requirement_id=?').all(id)).map(item=>({...item,branch:r.branch_name})):config.repos;
+  const sourceRepos=r.release_id?(await getDb().prepare('SELECT rr.repo_name AS name,rr.url,rr.base_sha AS baseSha,l.branch_name AS branch FROM requirement_repositories rr JOIN releases l ON l.id=? WHERE rr.requirement_id=?').all(r.release_id,id)):config.repos;
   try {
     if(!sourceRepos.length)throw new Error('需求环境配置未包含仓库，请先在项目设置中配置仓库');
     if(!editing&&!config.startupScript.trim())throw new Error('需求环境配置未包含启动脚本，请先在项目设置中配置启动脚本');
@@ -111,14 +112,19 @@ async function prepareRuntime(id:string,editing=false) {
     await engine.createVolume({Name:volume,Labels:{'prism.requirement':id}});
     const binds=[`${volume}:/workspace`];
     binds.push(`${knowledge}:/workspace/.global:ro`);
+    if(agent?.provider==='codex'&&agent.authMode!=='subscription'){
+      const codexVolume=volume+'-codex';
+      await engine.createVolume({Name:codexVolume,Labels:{'prism.requirement':id,'prism.purpose':'codex-state'}});
+      binds.push(`${codexVolume}:/home/prism/.codex`);
+    }
     if(agent?.authMode==='subscription'){
       const authVolume=projectAuthVolume(r.project_id);
       await engine.createVolume({Name:authVolume,Labels:{'prism.project':r.project_id,'prism.purpose':'project-auth','prism.mode':process.env.PRISM_MODE||'dev'}});
       binds.push(`${authVolume}:/project-auth`);
     }
     container=await engine.createContainer({name,Image:process.env.PRISM_WORKSPACE_IMAGE || 'prism-workspace:latest',
-      Entrypoint:editing?['bash','-c',workspaceEditorEntrypoint]:['/project-entrypoint.sh'],WorkingDir:'/workspace',
-      Env:[...(agent?buildAgentEnvironment(agent,{proxyScope:'agent'}):[]),'PRISM_RUNTIME_CONTAINER=true','PRISM_PERMISSION_FILESYSTEM=workspace-write','PRISM_PERMISSION_COMMANDS=workspace','PRISM_PERMISSION_NETWORK=true','PRISM_PERMISSION_BROWSER=true','PRISM_PERMISSION_MCP=true',`PRISM_REPOS=${JSON.stringify(sourceRepos)}`,`PRISM_BRANCH=${r.branch_name||`prism/requirement-${id}`}`,
+      Entrypoint:['bash','-c',editing?workspaceEditorEntrypoint:workspaceServiceEntrypoint],WorkingDir:'/workspace',
+      Env:[...(agent?buildAgentEnvironment(agent,{proxyScope:'agent'}):[]),'PRISM_RUNTIME_CONTAINER=true','PRISM_PERMISSION_FILESYSTEM=workspace-write','PRISM_PERMISSION_COMMANDS=workspace','PRISM_PERMISSION_NETWORK=true','PRISM_PERMISSION_BROWSER=true','PRISM_PERMISSION_MCP=true',`PRISM_REPOS=${JSON.stringify(sourceRepos)}`,`PRISM_REPOSITORY_SETUP=${prepareWorkspaceRepositoriesProgram}`,`PRISM_BRANCH=${r.branch_name||`prism/requirement-${id}`}`,
         `GIT_ACCESS_TOKEN=${git.mode==='token'?git.secret:''}`,`GIT_SSH_KEY=${git.mode==='ssh'?git.secret:''}`,`GIT_SSH_PORT=${config.gitAuth.sshPort}`,
         `INIT_SCRIPT=${config.initScript}`,`STARTUP_SCRIPT=${config.startupScript}`,'PRISM_PLATFORM_TOOLS=true','PRISM_PROJECT_GLOBAL=/workspace/.global/current',`PRISM_PREPARE_TIMEOUT=${process.env.PRISM_PREPARE_TIMEOUT || 1800}`,`PRISM_STARTUP_TIMEOUT=${process.env.PRISM_STARTUP_TIMEOUT || 120}`],
       Labels:{'prism.requirement':id,'prism.project':r.project_id,'prism.runtime-mode':editing?'edit':'service'},ExposedPorts:{'8090/tcp':{},'8080/tcp':{}},

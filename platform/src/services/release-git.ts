@@ -1,6 +1,6 @@
 import {containerEngine} from './requirement-runtime.js';
 import {projectConfig,resolveProjectGitCredential} from './projects.js';
-export interface ReleaseGitJob {action:'branches'|'resolve'|'create'|'head'|'contains'|'merge';url:string;branch:string;source?:string;sha?:string;sourceBranch?:string;expectedTarget?:string;message?:string}
+export interface ReleaseGitJob {action:'branches'|'resolve'|'create'|'head'|'inspect'|'delete'|'contains'|'merge';url:string;branch:string;source?:string;sha?:string;sourceBranch?:string;expectedTarget?:string;message?:string}
 export interface ReleaseGitResult {sha:string;branches?:string[];alreadyMerged?:boolean;conflict?:boolean;conflicts?:string[]}
 export type ReleaseGitRunner=(projectId:string,job:ReleaseGitJob)=>Promise<ReleaseGitResult>;
 // Also executed against temporary local bare repositories in integration tests.
@@ -20,6 +20,14 @@ try{
  let result;
  if(input.action==='branches'){const lines=git('ls-remote','--heads','origin');result={sha:'',branches:lines.split('\n').filter(Boolean).map(line=>line.split('\t')[1]).filter(ref=>ref&&ref.startsWith('refs/heads/')).map(ref=>ref.slice('refs/heads/'.length)).sort()};}
  else if(input.action==='resolve')result={sha:fetch(input.source)};
+ else if(input.action==='inspect')result={sha:head(input.branch)};
+ else if(input.action==='delete'){
+  if(!/^prism\/(sit\/)?requirement-[a-zA-Z0-9-]+$/.test(input.branch)||!/^[a-f0-9]{40,64}$/.test(input.expectedTarget||''))throw Error('远端需求分支删除参数无效');
+  const existing=head(input.branch);
+  if(existing&&existing!==input.expectedTarget)throw Error('远端分支已变化，未删除，请刷新后重试');
+  if(existing)git('push','--porcelain','--force-with-lease=refs/heads/'+input.branch+':'+input.expectedTarget,'origin',':refs/heads/'+input.branch);
+  result={sha:''};
+ }
  else if(input.action==='head'){const sha=head(input.branch);if(!sha)throw Error('远端分支不存在，请重试创建分支或检查仓库');result={sha};}
  else if(input.action==='create'){
   if(!/^[a-f0-9]{40,64}$/.test(input.sha||''))throw Error('代码基线无效');

@@ -3,6 +3,7 @@ import type {ToolActivity} from './conversation-progress.js';
 import {observeMentionVisibility,scrollToMention} from './mention-visibility.js';
 import {observeChatViewport} from './chat-viewport.js';
 import React from 'react';
+import {useComposerDraft} from './use-composer-draft.js';
 import { useRef, useEffect, useLayoutEffect, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "./button";
@@ -21,6 +22,7 @@ async function copyText(text:string){
 }
 
 export interface ChatState {
+  draftScope?:string;
   waitingMessageId?:string;
   hasMoreHistory?:boolean;loadingHistory?:boolean;historyError?:string;loadOlder?:()=>Promise<boolean|void>;loadMention?:()=>Promise<void>;
   collaborative?:boolean;
@@ -334,7 +336,7 @@ function EditPromptTag({ onEdit }: { onEdit: () => void }) {
 
 function ChatView({ scrollToBottomOnSend,readOnly,unavailable,chat, selection, comments, onEditComment, onRemoveComment, onCommentsSent, commentMode, onToggleCommentMode, onRestoreMessage }: ChatPanelProps) {
   const { messages, sending, sendMessage, startVerification, cancelCurrent, clearHistory } = chat;
-  const [input, setInput] = useState("");
+  const {input,setInput,capture,acknowledge}=useComposerDraft(chat.draftScope);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [contextOrder, setContextOrder] = useState<Array<"comments" | "attachments">>([]);
   const [scrollbarGutter, setScrollbarGutter] = useState(0);
@@ -388,6 +390,7 @@ function ChatView({ scrollToBottomOnSend,readOnly,unavailable,chat, selection, c
   const handleSend = async () => {
     if(readOnly||sending||chat.blocked)return;
     if (!input.trim() && !comments.length && !attachments.some((item) => !item.uploading && !item.error)) return;
+    const sentDraft=capture();
     let message = input;
     if (selection) {
       message += `\n\n--- Context ---\n${formatSelectionContext(selection)}`;
@@ -402,7 +405,7 @@ function ChatView({ scrollToBottomOnSend,readOnly,unavailable,chat, selection, c
       followLatest.current = true;
       if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-    setInput(current=>current===input?"":current);
+    acknowledge(sentDraft);
     setAttachments([]);
     setContextOrder([]);
     onCommentsSent();

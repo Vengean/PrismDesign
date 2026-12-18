@@ -7,6 +7,7 @@ export function conversationError(raw:string,interrupted:boolean){
   const model=raw.match(/['"]([a-zA-Z0-9][\w./:-]{0,100})['"]\s+model/i)?.[1];
   message=(model?`模型「${model}」不可用。`:'配置的模型不可用。')+'请检查模型 ID（区分大小写）、认证模式和账号权限；支持默认模型的 SDK 可留空模型名称。';
  }
+ else if(/server_overloaded|model[^\n]*(?:at capacity|overloaded)/i.test(raw))message='所选模型当前繁忙，暂时没有可用容量。可稍后发送消息重试，无需重启需求环境。';
  else if(/401|invalid.?api.?key|unauthori[sz]ed|authentication/i.test(raw))message='模型服务鉴权失败，请检查项目中的模型凭证配置。';
  else if(/403|forbidden/i.test(raw))message='模型服务拒绝访问，请检查模型权限和服务配置。';
  else if(/429|rate.?limit|quota/i.test(raw))message='模型服务请求过于频繁或额度不足，请稍后重试并检查模型服务额度。';

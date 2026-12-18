@@ -8,6 +8,7 @@ import { createProject, defaultProjectAccess, emptyConfig, projectConfig, projec
 import type { AuthRequest } from "../types.js";
 import {projectAuth} from '../services/project-auth.js';
 import {validKnowledge} from '../services/project-knowledge.js';
+import {openConfigWorkspace} from '../services/project-config-workspace.js';
 
 const router: RouterType = Router();
 router.use(authenticate);
@@ -135,6 +136,11 @@ router.get("/:id", asyncHandler(async (req: AuthRequest, res) => {
     releases: (await getDb().prepare("SELECT * FROM releases WHERE project_id=? ORDER BY created_at DESC,id").all(id)),
   });
 }));
+router.post('/:id/config-workspace/open',asyncHandler(async(req:AuthRequest,res)=>{
+ if(!await access(req,res,'editor'))return;
+ try{const origin=new URL(req.headers.origin||req.headers.referer||`${req.protocol}://${req.headers.host}`).origin;res.json(await openConfigWorkspace(String(req.params.id),req.user!.userId,req.hostname,origin));}
+ catch(error){res.status(409).json({error:(error as Error).message});}
+}));
 router.put("/:id/config", asyncHandler(async (req: AuthRequest, res) => {
   if (!(await access(req,res,"admin"))) return;
   if (!validConfig(req.body)) { res.status(400).json({ error: "配置无效，请检查仓库地址、认证方式和端口" }); return; }
@@ -142,7 +148,8 @@ router.put("/:id/config", asyncHandler(async (req: AuthRequest, res) => {
   if(projectAuth.isBusy(id)){res.status(409).json({error:'请先关闭项目登录终端，再保存配置'});return;}
   try {
   (await getDb().transaction(async () => {
-    const config = (await storeProjectConfig(id,req.body,(await projectConfig(id))));
+    const previous=await projectConfig(id);
+    const config = (await storeProjectConfig(id,{...req.body,guidance:previous.guidance,knowledge:previous.knowledge},previous));
     (await getDb().prepare("UPDATE project_configs SET config=? WHERE project_id=?").run(JSON.stringify(config),id));
     (await getDb().prepare("DELETE FROM project_git_credentials WHERE project_id=? AND id IS NOT ?").run(id,config.gitAuth.credentialRef ?? null));
     (await getDb().prepare("DELETE FROM project_model_credentials WHERE project_id=? AND id IS NOT ?").run(id,config.model.credentialRef ?? null));

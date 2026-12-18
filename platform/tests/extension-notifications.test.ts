@@ -76,3 +76,18 @@ test('streamed text and tool progress do not enqueue storage writes, while final
  f.push({...running,current_messages:[{...reply,mentions:'["u"]',body:'@u 完成'}],active_run:null,runs:[{id:'r',status:'succeeded',user_id:'u'}],events:[{seq:1,type:'run.finished',data:{runId:'r'}}],next_event_cursor:1});
  await until(()=>f.alerts.length===1);assert.equal(f.alerts[0].options.title,'有人 @ 了你');
 });
+
+test('early test proposals notify only after a nonempty successful final answer, once per run',()=>{
+ const reply={...mention(),role:'assistant' as const,user_id:null,run_id:'run',mentions:'[]',body:'',client_context:JSON.stringify({verification:{id:'early-v',status:'awaiting_confirmation',goal:'验证保存'}})};
+ const running={...empty,messages:[reply],next_message_cursor:1,active_run:{id:'run',status:'running',user_id:'u'},runs:[{id:'run',status:'running',user_id:'u'}]};
+ const early=collectNotifications(context,running,checkpoint());assert.deepEqual(early.candidates,[]);assert.ok(!early.checkpoint.known.includes('verification:early-v'));
+ for(const status of ['failed','interrupted','cancelled']){
+  const failed={...running,messages:[{...reply,body:'执行未完成'}],active_run:null,runs:[{id:'run',status,user_id:'u'}]};
+  assert.ok(!collectNotifications(context,failed,early.checkpoint).candidates.some(c=>c.kind==='verification'));
+ }
+ const completed={...running,active_run:null,runs:[{id:'run',status:'succeeded',user_id:'u'}],events:[{seq:1,type:'run.finished',data:{runId:'run'}}],next_event_cursor:1};
+ assert.ok(!collectNotifications(context,completed,early.checkpoint).candidates.some(c=>c.kind==='verification'));
+ const final={...completed,messages:[{...reply,body:'功能已完成，保存检查通过。'}]};
+ const result=collectNotifications(context,final,early.checkpoint);assert.deepEqual(result.candidates.map(c=>c.kind),['verification']);
+ assert.deepEqual(collectNotifications(context,final,result.checkpoint).candidates,[]);
+});

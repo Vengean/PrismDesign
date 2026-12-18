@@ -1,6 +1,6 @@
 // This entrypoint uses only tools already present in the workspace image.
 // It prepares source and an editor without executing project install/start scripts.
-export const workspaceEditorEntrypoint=String.raw`set -euo pipefail
+export const workspacePreparationEntrypoint=String.raw`set -euo pipefail
 mkdir -p /var/log/prism "$HOME/.ssh" "$HOME/.local/share/code-server/extensions"
 umask 077
 printf preparing > /var/log/prism/state
@@ -19,22 +19,12 @@ fi
 git config --global user.name 'Prism Studio Agent'
 git config --global user.email 'agent@prism-studio.dev'
 cd /workspace
-while IFS= read -r spec; do
- mapfile -t parts < <(node -e 'for(const x of JSON.parse(process.argv[1])) console.log(x)' "$spec")
- name="${'$'}{parts[0]}"; url="${'$'}{parts[1]}"; branch="${'$'}{parts[2]}"
- if [ ! -d "$name/.git" ]; then
-  clone_dir=$(mktemp -d /workspace/.prism-clone-XXXXXX)
-  git clone --branch "$branch" -- "$url" "$clone_dir"
-  mv -- "$clone_dir" "$name"
- fi
- git -C "$name" remote set-url origin "$url"
- if ! git -C "$name" rev-parse --verify "$PRISM_BRANCH" >/dev/null 2>&1; then
-  git -C "$name" switch -c "$PRISM_BRANCH"
- else
-  git -C "$name" switch "$PRISM_BRANCH"
- fi
-done < <(node -e 'for(const r of JSON.parse(process.env.PRISM_REPOS))console.log(JSON.stringify([r.name,r.url,r.branch]))')
-if [ -n "${'$'}{PRISM_AGENT_PROVIDER:-}" ]; then
+node -e "$PRISM_REPOSITORY_SETUP"
+`;
+// Prepare with platform-supplied code so existing workspace images also support
+// requirements whose branch has not been pushed yet.
+export const workspaceServiceEntrypoint=workspacePreparationEntrypoint+String.raw`exec /project-entrypoint.sh`;
+export const workspaceEditorEntrypoint=workspacePreparationEntrypoint+String.raw`if [ -n "${'$'}{PRISM_AGENT_PROVIDER:-}" ]; then
  node /prism-agent/dist/cli.js start --port 9527 --provider "$PRISM_AGENT_PROVIDER" > /var/log/prism/agent.log 2>&1 &
 fi
 printf stopped > /var/log/prism/state

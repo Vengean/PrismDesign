@@ -35,6 +35,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  openProjectConfigWorkspace(id:string){return request<{url:string}>(`/projects/${encodeURIComponent(id)}/config-workspace/open`,{method:'POST'});},
   subscriptionStatus(id:string){return request<SubscriptionStatus>(`/projects/${encodeURIComponent(id)}/subscription/status`);},
   openSubscriptionTerminal(id:string){return request<SubscriptionSession>(`/projects/${encodeURIComponent(id)}/subscription/sessions`,{method:'POST'});},
   closeSubscriptionTerminal(id:string,sessionId:string){return request(`/projects/${encodeURIComponent(id)}/subscription/sessions/${encodeURIComponent(sessionId)}`,{method:'DELETE'});},
@@ -93,7 +94,7 @@ export const api = {
   },
   getRelease(projectId:string,releaseId:string){return request<ReleaseDetail>(`/projects/${projectId}/releases/${releaseId}`);},
   deleteRelease(projectId:string,releaseId:string){return request<{message:string}>(`/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}`,{method:'DELETE'});},
-  deleteRequirement(projectId:string,requirementId:string){return request<{message:string}>(`/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}`,{method:'DELETE'});},
+  deleteRequirement(projectId:string,requirementId:string,deleteRemoteBranches=false){return request<{message:string}>(`/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}`,{method:'DELETE',body:JSON.stringify({deleteRemoteBranches})});},
   releaseAction(projectId:string,releaseId:string,action:'retry'|'sync'|'freeze'|'unfreeze'){return request<{message:string}>(`/projects/${projectId}/releases/${releaseId}/${action}`,{method:'POST'});},
   requirementAction(projectId:string,id:string,action:'apply'|'sync-release'|'branches/retry'|'adopt',data?:unknown){return request<{id?:string;message?:string;changed?:boolean;releaseBranch?:string;results?:{repo:string;releaseCommit:string;commit:string;changed:boolean}[]}>(`/projects/${projectId}/requirements/${id}/${action}`,{method:'POST',body:JSON.stringify(data||{})});},
   mergeAction(projectId:string,id:string,action:'approve'|'reject'|'confirm-external'|'sync',reason?:string){return request<{message?:string}>(`/projects/${projectId}/merge-requests/${id}/${action}`,{method:'POST',body:JSON.stringify({reason})});},

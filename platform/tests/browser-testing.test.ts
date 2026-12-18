@@ -68,3 +68,29 @@ test('preview test endpoints reject viewer/stale session and bind only the curre
   assert.equal((await post('/testing/start',{goal:'验证保存',requestId:'browser-request-02',bindingId})).status,202);assert.equal(submitted[6].bindingId,bindingId);assert.equal(submitted[6].verifyOnly,true);
  }finally{conversations.submit=original;if(bindingId)await platformBrowser.unregister(bindingId,id,'editor');await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+test('test confirmation stays private until the final answer and successful status commit together',async()=>{
+ for(const outcome of ['succeeded','failed','cancelled']){
+  const {id}=await demand();let proposed!:()=>void,finish!:()=>void;
+  const ready=new Promise<void>(resolve=>{proposed=resolve;});
+  const verification={id:'verify-'+outcome,status:'awaiting_confirmation',goal:'验证保存',proposedChecks:['保存后显示结果']};
+  const service=createConversationService({async run(_id,input,emit){
+   await emit({type:'bridge.dispatch',data:{}});
+   await emit({type:'run.started',data:{runId:input.runId}});
+   await emit({type:'verification.proposed',data:verification});
+   await emit({type:'verification.updated',data:verification});
+   await new Promise<void>(resolve=>{finish=resolve;proposed();});
+   // Also cover providers that return the proposal again in their final result.
+   await emit({type:'bridge.result',data:{success:outcome!=='failed',cancelled:outcome==='cancelled',message:'完成说明已保存',verification}});
+  },async cancel(){}},{debounceMs:0,autowake:false});
+  try{
+   const accepted=await service.submit(id,'editor','实现保存功能','confirmation-order-'+outcome);await ready;
+   const during=await readConversation(id),pending=during.messages.find((m:any)=>m.role==='assistant') as any;
+   assert.equal(during.active_run?.status,'running');assert.equal(JSON.parse(pending.client_context||'{}').verification,undefined);
+   finish();await service.wait(accepted.id);
+   const after=await readConversation(id),reply=after.messages.find((m:any)=>m.role==='assistant') as any;
+   assert.equal(after.runs[0].status,outcome);assert.ok(reply.body);
+   assert.equal(JSON.parse(reply.client_context||'{}').verification?.id,outcome==='succeeded'?verification.id:undefined);
+  }finally{finish?.();service.close();}
+ }
+});

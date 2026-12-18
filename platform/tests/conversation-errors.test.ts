@@ -28,3 +28,9 @@ test('legacy eval stacks yield the actual error message rather than eval line or
  const raw=`[eval]:5\nif(!token)throw Error('Agent 尚未准备完成，请稍后重试');\n ^\nError: Agent 尚未准备完成，请稍后重试\n at eval:5:17\nNode.js v22.22.3`;
  assert.equal(conversationError(raw,false),'Agent 尚未准备完成，请稍后重试');
 });
+
+test('model capacity is distinct from a disconnected environment and does not request restart',()=>{
+ const message=conversationError('Selected model is at capacity. Please try a different model.',false);
+ assert.match(message,/模型当前繁忙/);assert.match(message,/无需重启需求环境/);assert.ok(!message.includes('服务连接异常'));
+ assert.match(conversationError('server_overloaded',false),/容量/);
+});

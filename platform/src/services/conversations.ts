@@ -215,16 +215,23 @@ export function createConversationService(transport:AgentTransport=dockerAgentTr
  async function execute(id:string,sessionId:string,runId:string,batch:Post[],through:number,members:string[],questions:PendingQuestion[]){
   let result:Record<string,unknown>|undefined,failure='',started=false,canCancel=false,browserDetached=false;
   let eventQueue=Promise.resolve();
+  let proposedVerification:Record<string,unknown>|undefined;
   const safe=async (value:string)=>{try{return (await redactRuntimeText(id,value)).slice(0,100000);}catch{return '需求凭证不可读取，请检查平台数据和密钥文件';}};
   try{
    const incoming=batch.map(post=>({messageId:post.id,seq:post.seq,userId:post.user_id,text:post.body,attachments:references(post.client_context)}));
    const browser=JSON.parse(batch[0].client_context||'{}').browser as {bindingId:string;pageUrl:string;verifyOnly:boolean}|undefined;
-   const prompt=(browser?.verifyOnly?'本轮是用户已确认的真实浏览器测试。只操作绑定页面，不修改源码。定义业务测试用例、执行、采集截图和运行证据、逐条记录结果并提交 verification_complete。测试失败时给出修复建议，等待用户发起修复。\n':'')+collaborationInstructions(members,questions)+'\n\n[聊天历史按需查询]\n历史正文未自动注入。涉及此前决策或缺少上下文时，用 prism_project/chat_history 自行选择 query、limit 和 before。当前需求以外的聊天不可查询。\n\n[本批未读消息]\n'+JSON.stringify(incoming);
+   const prompt=(browser?.verifyOnly?'本轮是用户已确认的真实浏览器测试。只操作绑定页面，不修改源码。定义业务测试用例、执行、采集截图和运行证据、逐条记录结果并提交 verification_complete。测试失败时给出修复建议，等待用户发起修复。\n':'')+collaborationInstructions(members,questions)+'\n\n[聊天历史按需查询]\n沿用当前需求会话的上下文。需要回查早期原话、精确决策或压缩后的细节时，可按需使用 prism_project/chat_history，选择 query、limit 和 before；不要求每轮查询历史。当前需求以外的聊天不可查询。\n\n[本批未读消息]\n'+JSON.stringify(incoming);
    (await getDb().prepare("UPDATE conversation_runs SET status='running' WHERE id=?").run(runId));
    const clientId=browser?`platform-browser-${browser.verifyOnly?'test-':''}${sessionId}-${runId}`:`platform-${sessionId}-${runId}`;
-   await transport.run(id,{runId,clientId,message:prompt,projectTools:{execute:command=>{if(command.action!=='chat_history'||command.runId!==runId)throw Error('项目查询作用域无效');return queryAgentHistory(id,runId,batch[0].user_id!,command);}},...(browser?{browser:{pageUrl:browser.pageUrl,verifyOnly:browser.verifyOnly,execute:(command:Record<string,unknown>)=>platformBrowser.execute(browser.bindingId,id,batch[0].user_id!,command)}}:{})},event=>{eventQueue=eventQueue.then(async()=>{
+   await transport.run(id,{runId,clientId,conversationId:`platform-${sessionId}`,message:prompt,projectTools:{execute:command=>{if(command.action!=='chat_history'||command.runId!==runId)throw Error('项目查询作用域无效');return queryAgentHistory(id,runId,batch[0].user_id!,command);}},...(browser?{browser:{pageUrl:browser.pageUrl,verifyOnly:browser.verifyOnly,execute:(command:Record<string,unknown>)=>platformBrowser.execute(browser.bindingId,id,batch[0].user_id!,command)}}:{})},event=>{eventQueue=eventQueue.then(async()=>{
     const data=JSON.parse((await redactRuntimeText(id,JSON.stringify(event.data)))) as Record<string,unknown>;
     if(['verification.proposed','verification.updated','test-run.updated'].includes(event.type)){
+     // A tool proposal precedes the final answer. Publish it only when that
+     // answer and a successful run status can be committed together.
+     if(event.type!=='test-run.updated'){
+      proposedVerification=data.status==='awaiting_confirmation'?data:undefined;
+      if(proposedVerification)return;
+     }
      const old=await getDb().prepare("SELECT client_context FROM conversation_messages WHERE run_id=? AND role='assistant'").get(runId);
      const saved=JSON.parse(old?.client_context||'{}');
      if(event.type==='test-run.updated')saved.testRun=data;else saved.verification=data;
@@ -248,8 +255,15 @@ export function createConversationService(transport:AgentTransport=dockerAgentTr
    if(status==='failed')console.error(`[Conversation ${runId}] failed: ${raw.slice(0,4000)||body}`);
    if(browser){await platformBrowser.execute(browser.bindingId,id,batch[0].user_id!,{action:'detach'}).catch(()=>{});browserDetached=true;}
    clearLiveConversation(sessionId,runId);
-   if(result.verification||result.testRun){const old=await getDb().prepare("SELECT client_context FROM conversation_messages WHERE run_id=? AND role='assistant'").get(runId);await getDb().prepare("UPDATE conversation_messages SET client_context=? WHERE run_id=? AND role='assistant'").run(JSON.stringify({...JSON.parse(old?.client_context||'{}'),...(result.verification?{verification:result.verification}:{}),...(result.testRun?{testRun:result.testRun}:{})}),runId);}
+   const finalResult=result;
    (await getDb().transaction(async ()=>{
+    const verification=finalResult.verification||proposedVerification;
+    if(verification||finalResult.testRun){
+     const old=await getDb().prepare("SELECT client_context FROM conversation_messages WHERE run_id=? AND role='assistant'").get(runId);
+     const metadata={...JSON.parse(old?.client_context||'{}'),...(verification?{verification}:{}),...(finalResult.testRun?{testRun:finalResult.testRun}:{})};
+     if(status!=='succeeded'&&metadata.verification?.status==='awaiting_confirmation')delete metadata.verification;
+     await getDb().prepare("UPDATE conversation_messages SET client_context=? WHERE run_id=? AND role='assistant'").run(JSON.stringify(metadata),runId);
+    }
     (await getDb().prepare("UPDATE conversation_messages SET body=?,mentions=? WHERE run_id=? AND role='assistant'").run(body,JSON.stringify(reply.mentions),runId));
     (await getDb().prepare("UPDATE conversation_runs SET status=?,decision=?,error=?,updated_at=datetime('now') WHERE id=?").run(status,reply.decision,status==='failed'?(raw.slice(0,8000)||body):'',runId));
     if(status==='cancelled'){

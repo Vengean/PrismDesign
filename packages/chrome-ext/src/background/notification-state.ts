@@ -16,7 +16,11 @@ export function collectNotifications(context:PlatformContext,value:PlatformConve
   if(message.user_id!==context.userId&&mentions.includes(context.userId))offer('mention:'+message.id,{kind:'mention',title:'有人 @ 了你',message:snippet(message.body)||'有一条消息提到了你。',group,priority:4},related(message));
   if(message.role==='assistant')try{
    const verification=JSON.parse(message.client_context||'{}').verification;
-   if(verification?.id&&verification.status==='awaiting_confirmation')offer('verification:'+verification.id,{kind:'verification',title:'Agent 已完成，等待测试确认',message:snippet(String(verification.goal||'请在会话中查看建议用例并确认测试。')),group,priority:3},related(message)&&(!message.run_id||active.get(message.run_id)===context.userId||value.runs.find(run=>run.id===message.run_id)?.user_id===context.userId));
+   const run=value.runs.find(run=>run.id===message.run_id);
+   // Do not consume the notification ID while the proposal is still running:
+   // the same message/verification must remain eligible at successful commit.
+   const ready=!!message.body.trim()&&(!message.run_id||run?.status==='succeeded');
+   if(verification?.id&&verification.status==='awaiting_confirmation'&&ready)offer('verification:'+verification.id,{kind:'verification',title:'Agent 已完成，等待测试确认',message:snippet(String(verification.goal||'请在会话中查看建议用例并确认测试。')),group,priority:3},related(message)&&(!message.run_id||active.get(message.run_id)===context.userId||value.runs.find(run=>run.id===message.run_id)?.user_id===context.userId));
   }catch{}
  }
  for(const question of value.pending_questions||[])if(question.userId===context.userId){

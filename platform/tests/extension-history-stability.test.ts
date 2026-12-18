@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {composerDraftScope} from '../../packages/ui/src/studio/composer-draft.js';
 import {extensionCompatibility} from '../../packages/ui/src/studio/extension-compatibility.js';
 
 test('side panel retains the same conversation through reloads and probe failures',async()=>{
@@ -89,6 +90,7 @@ test('authorization failures and request recovery recheck context while exposing
  const source=fs.readFileSync(new URL('../../packages/chrome-ext/src/sidepanel/components/PlatformPanel.tsx',import.meta.url),'utf8');
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
   exports,chrome:{tabs:{sendMessage:async()=>result}},require:(name:string)=>{
+   if(name.endsWith('/composer-draft'))return {composerDraftScope};
    if(name==='react')return {useMemo:(fn:Function)=>fn()};
    if(name.includes('jsx-runtime'))return {jsx,jsxs:jsx};
    if(name.endsWith('/notifications'))return {useNotificationPresence(){},NotificationToggle:()=>null};

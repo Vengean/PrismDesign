@@ -37,6 +37,8 @@ export function knowledgeFiles(guidance:string,knowledge?:ProjectKnowledge){
 // and source volumes are never attached. Rename a whole generation atomically.
 export const writeKnowledgeProgram=String.raw`
 const fs=require('fs'),path=require('path');const files=JSON.parse(process.argv[1]),root='/project-global';
+// Once opened in the editor, shared files replace the legacy form as the source of truth.
+if(fs.existsSync(path.join(root,'current'))&&fs.readlinkSync(path.join(root,'current')).startsWith('workspace-'))process.exit(0);
 const generation='version-'+require('crypto').createHash('sha256').update(JSON.stringify(files)).digest('hex');
 const directory=path.join(root,generation);
 if(!fs.existsSync(directory)){
@@ -51,12 +53,16 @@ if(!fs.existsSync(directory)){
 const next=path.join(root,'next-'+require('crypto').randomUUID());fs.symlinkSync(generation,next);fs.renameSync(next,path.join(root,'current'));
 `;
 const pending=new Map<string,Promise<unknown>>();
-export async function prepareProjectKnowledge(engine:Docker,projectId:string,guidance:string,knowledge?:ProjectKnowledge){
+export async function withProjectKnowledgeGate<T>(projectId:string,action:()=>Promise<T>):Promise<T>{
  const previous=pending.get(projectId)||Promise.resolve();
- const work=previous.catch(()=>{}).then(async()=>{
+ const work=previous.catch(()=>{}).then(action);pending.set(projectId,work);
+ try{return await work;}finally{if(pending.get(projectId)===work)pending.delete(projectId);}
+}
+export async function prepareProjectKnowledge(engine:Docker,projectId:string,guidance:string,knowledge?:ProjectKnowledge){
+ return withProjectKnowledgeGate(projectId,async()=>{
   const volume=knowledgeVolume(projectId);await engine.createVolume({Name:volume,Labels:{'prism.project':projectId,'prism.purpose':'knowledge'}});
   const helper=await engine.createContainer({name:`${volume}-sync-${crypto.randomUUID()}`,Image:process.env.PRISM_WORKSPACE_IMAGE||'prism-workspace:latest',User:'prism',Entrypoint:['node','-e',writeKnowledgeProgram,JSON.stringify(knowledgeFiles(guidance,knowledge))],HostConfig:{Binds:[`${volume}:/project-global`],NetworkMode:'none',Memory:128*1024*1024,PidsLimit:32,CapDrop:['ALL'],SecurityOpt:['no-new-privileges'],LogConfig:{Type:'none',Config:{}}}});
   try{await helper.start();const result=await helper.wait();if(result.StatusCode!==0)throw Error('共享知识卷写入失败，请更新工作区镜像并检查卷权限');}finally{await helper.remove({force:true});}
   return volume;
- });pending.set(projectId,work);try{return await work as string;}finally{if(pending.get(projectId)===work)pending.delete(projectId);}
+ });
 }

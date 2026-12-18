@@ -1,18 +1,28 @@
 import path from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Codex, type Thread, type ThreadItem } from "@openai/codex-sdk";
 import { codexAuthentication } from './codex-auth.js';
 import {persistCodexImages} from './codex-images.js';
 import {projectMcpServers} from '../project-context.js';
+import {CodexSessionStore} from './codex-session-store.js';
+import {configurationFingerprint} from '../runtime-configuration.js';
 import {executionPolicy} from '../execution-policy.js';
 import type { AgentProvider, AgentResult, EventCallback } from "../core/types.js";
 
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 
+class CodexTurnFailure extends Error {
+  constructor(message:string,readonly safeToRetry:boolean,cause?:unknown){super(message,{cause});}
+}
+const modelAtCapacity=(message:string)=>/server_overloaded|(?:selected )?model is at capacity|model[^\n]*(?:overloaded|capacity)/i.test(message);
+
 interface SessionEntry {
   thread: Thread;
   lastActive: number;
+  generation:number;
+  readOnly:boolean;
 }
 
 export function codexClientOptions(projectRoot=process.cwd()) {
@@ -75,19 +85,37 @@ export class CodexProvider implements AgentProvider {
   readonly model = process.env.CODEX_MODEL || "Codex CLI default";
   readonly capabilities = { streaming: true, sessions: true, cancel: true, rollback: false };
   private readonly sessions = new Map<string, SessionEntry>();
+  private client?:Codex;
+  private clientSignature?:string;
+  private generation=0;
+  private readonly sessionStore:CodexSessionStore;
   private readonly cleanupTimer: ReturnType<typeof setInterval>;
 
-  constructor(private readonly projectRoot: string,private readonly clientFactory=(options:ReturnType<typeof codexClientOptions>)=>new Codex(options)) {
+  constructor(private readonly projectRoot: string,private readonly clientFactory=(options:ReturnType<typeof codexClientOptions>)=>new Codex(options),private readonly retryWait=(signal?:AbortSignal)=>delay(1000,undefined,{signal})) {
+    this.sessionStore=new CodexSessionStore(projectRoot);
     this.cleanupTimer = setInterval(() => this.cleanupSessions(), 5 * 60 * 1000);
   }
 
-  private getThread(clientId:string,readOnly=false):Thread {
-    const existing=this.sessions.get(clientId),client=this.clientFactory(codexClientOptions(this.projectRoot));
+  private getClient(){
+    const options=codexClientOptions(this.projectRoot);
+    const signature=JSON.stringify([options,configurationFingerprint(this.projectRoot)]);
+    if(!this.client||signature!==this.clientSignature){
+      this.client=this.clientFactory(options);this.clientSignature=signature;this.generation++;
+    }
+    return this.client;
+  }
+
+  private getThread(conversationId:string,readOnly=false):Thread {
+    const client=this.getClient(),existing=this.sessions.get(conversationId);
+    if(existing&&existing.generation===this.generation&&existing.readOnly===readOnly){existing.lastActive=Date.now();return existing.thread;}
     const options={workingDirectory:this.projectRoot,...executionPolicy(this.projectRoot,readOnly),model:process.env.CODEX_MODEL||undefined,
       modelReasoningEffort:(process.env.CODEX_REASONING_EFFORT as "minimal"|"low"|"medium"|"high"|"xhigh"|undefined),skipGitRepoCheck:true};
-    const thread=existing?.thread.id?client.resumeThread(existing.thread.id,options):client.startThread(options);
-    this.sessions.set(clientId,{thread,lastActive:Date.now()});return thread;
+    const threadId=existing?.thread.id||this.sessionStore.load(conversationId);
+    const thread=threadId?client.resumeThread(threadId,options):client.startThread(options);
+    this.sessions.set(conversationId,{thread,lastActive:Date.now(),generation:this.generation,readOnly});return thread;
   }
+
+  refreshConfiguration():void {this.client=undefined;this.clientSignature=undefined;}
 
   private toolLabel(item: ThreadItem): { tool: string; label: string } | null {
     if (item.type === "command_execution") {
@@ -125,14 +153,27 @@ export class CodexProvider implements AgentProvider {
     return snapshot;
   }
 
-  async run(clientId: string, runId: string, message: string, emit: EventCallback, signal?: AbortSignal,options:{readOnly?:boolean}={}): Promise<AgentResult> {
+  async run(clientId: string, runId: string, message: string, emit: EventCallback, signal?: AbortSignal,options:{readOnly?:boolean;conversationId?:string}={}): Promise<AgentResult> {
+    for(let attempt=0;;attempt++){
+      try{return await this.runAttempt(clientId,runId,message,emit,signal,options);}
+      catch(error){
+        if(attempt>=1||signal?.aborted||!(error instanceof CodexTurnFailure)||!error.safeToRetry||!modelAtCapacity(error.message))throw error;
+        console.warn(`[Codex ${runId}] Model at capacity before any activity; retrying once`);
+        await this.retryWait(signal);signal?.throwIfAborted();
+      }
+    }
+  }
+
+  private async runAttempt(clientId:string,runId:string,message:string,emit:EventCallback,signal?:AbortSignal,options:{readOnly?:boolean;conversationId?:string}={}):Promise<AgentResult>{
+    const turnStartedAt=Date.now();
+    const conversationId=options.conversationId||clientId;
     const beforeFiles = this.snapshotProjectFiles();
     const filesModified = new Set<string>();
     const messageTextById = new Map<string, string>();
     let finalMessage = "";
     let terminalFailure: string | null = null;
     let streamWarning: string | null = null;
-    const thread=this.getThread(clientId,options.readOnly);
+    const thread=this.getThread(conversationId,options.readOnly);
     const streamed = await thread.runStreamed(message, { signal });
 
     const emitMessageUpdate = (item: Extract<ThreadItem, { type: "agent_message" }>) => {
@@ -142,7 +183,16 @@ export class CodexProvider implements AgentProvider {
       if (delta) emit({ type: "message.delta", runId, delta, messageId: item.id });
     };
 
+    let hasActivity=false;
+    const failure=(message:string,cause?:unknown)=>{
+      const after=this.snapshotProjectFiles();
+      const unchanged=beforeFiles.size===after.size&&[...beforeFiles].every(([name,value])=>after.get(name)===value);
+      return new CodexTurnFailure(message,!hasActivity&&!finalMessage&&unchanged,cause);
+    };
+    try{
     for await (const event of streamed.events) {
+      if(event.type==='thread.started')this.sessionStore.save(conversationId,event.thread_id);
+      if(['item.started','item.updated','item.completed'].includes(event.type)&&'item' in event&&event.item.type!=='error')hasActivity=true;
       if (event.type === "item.started") {
         if (event.item.type === "agent_message") emitMessageUpdate(event.item);
         const tool = this.toolLabel(event.item);
@@ -188,9 +238,15 @@ export class CodexProvider implements AgentProvider {
       if (event.type === "error") streamWarning = event.message;
     }
 
-    if (terminalFailure) throw new Error(terminalFailure);
-    if (!finalMessage && streamWarning) throw new Error(streamWarning);
-    const images=persistCodexImages(this.projectRoot,thread.id,runId);
+    }catch(error){
+      if(signal?.aborted)throw error;
+      // The SDK emits turn.failed and then throws for the CLI exit code. Keep
+      // the structured cause, rather than replacing it with stdin boilerplate.
+      throw failure(terminalFailure||streamWarning||(error instanceof Error?error.message:String(error)),error);
+    }finally{if(thread.id)this.sessionStore.save(conversationId,thread.id);}
+    if (terminalFailure) throw failure(terminalFailure);
+    if (!finalMessage && streamWarning) throw failure(streamWarning);
+    const images=persistCodexImages(this.projectRoot,thread.id,runId,undefined,turnStartedAt);
     for(const image of images){filesModified.add(image);emit({type:'file.changed',runId,path:image,operation:'create'});}
     if(images.length)finalMessage+='\n\n'+images.map((image,index)=>`![生成图片 ${index+1}](/workspace/${image})\n\n[下载原图 ${index+1}](/workspace/${image})`).join('\n\n');
     const afterFiles = this.snapshotProjectFiles();
@@ -205,6 +261,7 @@ export class CodexProvider implements AgentProvider {
 
   clearSession(clientId: string): void {
     this.sessions.delete(clientId);
+    this.sessionStore.remove(clientId);
   }
 
   private cleanupSessions(): void {

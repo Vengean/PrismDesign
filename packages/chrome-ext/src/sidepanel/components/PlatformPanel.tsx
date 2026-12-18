@@ -1,6 +1,7 @@
 import {ExtensionUpgradeNotice} from '../../../../ui/src/studio/ExtensionUpgradeNotice';
 import {useNotificationPresence,NotificationToggle} from '../notifications';
 import {useMemo} from 'react';
+import {composerDraftScope} from '../../../../ui/src/studio/composer-draft';
 import {PlatformPanel as SharedPlatformPanel} from '../../../../ui/src/studio/PlatformPanel';
 import type {PlatformContext,PlatformRequest} from '../../../../ui/src/studio/platform-client';
 import type {AnnotationAdapter} from '../../../../ui/src/studio/annotations';
@@ -31,5 +32,5 @@ export function PlatformPanel({tabId,context,contextError,onRefreshContext,fitCo
    if(message.type==='COMMENT_CANCELLED')listener({type:'cancelled'});
   };chrome.runtime.onMessage.addListener(handler);return()=>chrome.runtime.onMessage.removeListener(handler);},
  }),[tabId]);
- return <div className={fitContainer?'h-full':'h-screen'}><SharedPlatformPanel surface="extension" headerOverlay={context.extension?<ExtensionUpgradeNotice onOpenExtensions={()=>{void chrome.tabs.create({url:'chrome://extensions/',active:true});}} version={chrome.runtime.getManifest?.().version} release={context.extension}/>:undefined} actions={<NotificationToggle/>} context={context} contextError={contextError} request={request} live={live} files={files} browser={browser} annotations={annotations}/></div>;
+ return <div className={fitContainer?'h-full':'h-screen'}><SharedPlatformPanel draftScope={composerDraftScope(tabId,context)} surface="extension" headerOverlay={context.extension?<ExtensionUpgradeNotice onOpenExtensions={()=>{void chrome.tabs.create({url:'chrome://extensions/',active:true});}} version={chrome.runtime.getManifest?.().version} release={context.extension}/>:undefined} actions={<NotificationToggle/>} context={context} contextError={contextError} request={request} live={live} files={files} browser={browser} annotations={annotations}/></div>;
 }

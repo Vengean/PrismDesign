@@ -54,9 +54,10 @@ export function createReleaseWorkflow({git=runReleaseGit,workspace=async(id,repo
    await db().prepare("UPDATE requirements SET branch_status='preparing',branch_error='' WHERE id=?").run(id);
    let current='';try{
     if(row.status!=='integrating'||row.branch_status!=='ready')throw Error('发布尚未就绪或已经冻结');
-    for(const item of await repos(id,'requirement')){current=item.repo_name;if(item.branch_status==='ready')continue;
-     const result=await git(row.project_id,{action:'create',url:item.url,branch:requirementRef(req),sha:item.base_sha!});
-     await db().prepare("UPDATE requirement_repositories SET head_sha=?,branch_status='ready',error='' WHERE requirement_id=? AND repo_name=?").run(result.sha,id,current);
+    const items=await repos(id,'requirement');if(!items.length)throw Error('需求仓库尚未准备完成');
+    for(const item of items){current=item.repo_name;
+     if(!/^[a-f0-9]{40,64}$/.test(item.base_sha||''))throw Error('需求代码基线无效，请重新创建需求');
+     await db().prepare("UPDATE requirement_repositories SET head_sha=COALESCE(head_sha,base_sha),branch_status='ready',error='' WHERE requirement_id=? AND repo_name=?").run(id,current);
     }
     await db().prepare("UPDATE requirements SET branch_status='ready',branch_error='' WHERE id=?").run(id);await audit(row.id,userId,'requirement.ready',{requirementId:id});
    }catch(error){const message=(error as Error).message;await db().prepare("UPDATE requirements SET branch_status='failed',branch_error=? WHERE id=?").run(message,id);if(current)await db().prepare("UPDATE requirement_repositories SET branch_status='failed',error=? WHERE requirement_id=? AND repo_name=?").run(message,id,current);throw error;}
@@ -84,13 +85,14 @@ export function createReleaseWorkflow({git=runReleaseGit,workspace=async(id,repo
    const baseline:(RepoRow & {sha:string})[]=[];for(const item of await repos(releaseId))baseline.push({...item,sha:(await git(projectId,{action:'head',url:item.url,branch:row.branch_name})).sha});
    const id=crypto.randomUUID(),sessionId=crypto.randomUUID();
    await db().transaction(async()=>{
-    await db().prepare("INSERT INTO requirements(id,project_id,release_id,title,description,acceptance,created_by,branch_name,branch_status) VALUES(?,?,?,?,?,?,?,?,'preparing')").run(id,projectId,releaseId,input.title.trim(),input.description||'',input.acceptance||'',userId,prefix()+'requirement-'+id);
+    await db().prepare("INSERT INTO requirements(id,project_id,release_id,title,description,acceptance,created_by,branch_name,branch_status) VALUES(?,?,?,?,?,?,?,?,'ready')").run(id,projectId,releaseId,input.title.trim(),input.description||'',input.acceptance||'',userId,prefix()+'requirement-'+id);
     await db().prepare('INSERT INTO project_sessions(id,requirement_id) VALUES(?,?)').run(sessionId,id);
-    for(const item of baseline)await db().prepare('INSERT INTO requirement_repositories(requirement_id,repo_name,url,base_sha) VALUES(?,?,?,?)').run(id,item.repo_name,item.url,item.sha);
+    for(const item of baseline)await db().prepare("INSERT INTO requirement_repositories(requirement_id,repo_name,url,base_sha,head_sha,branch_status) VALUES(?,?,?,?,?,'ready')").run(id,item.repo_name,item.url,item.sha,item.sha);
     await audit(releaseId,userId,'requirement.created',{requirementId:id});
    })();
-   // The release operation token is released before provisioning acquires it.
-   setTimeout(()=>launch(id,()=>provisionRequirement(id,userId)),0);return {id,session_id:sessionId,branch_status:'preparing',environment_status:'pending'};
+   // Only reserve the immutable baseline. A remote requirement ref is created
+   // by the first explicit Push or merge application, never by creation.
+   return {id,session_id:sessionId,branch_status:'ready',environment_status:'pending'};
   });
  }
  async function writable(id:string,userId:string){const req=await demand(id);await role(req.project_id,userId);if(!req.release_id)throw Error('历史需求尚未归属发布，请先由管理员关联');if(['merged','closed'].includes(req.status))throw Error('已合入或关闭的需求只读，请新建需求');if(req.branch_status!=='ready')throw Error('需求分支尚未准备完成');return req;}
@@ -229,7 +231,7 @@ export function createReleaseWorkflow({git=runReleaseGit,workspace=async(id,repo
    await db().transaction(async()=>{await db().prepare("UPDATE requirements SET release_id=?,branch_status='ready',branch_name=? WHERE id=? AND release_id IS NULL").run(releaseId,requirementRef(req),id);for(const item of bases)await db().prepare("INSERT INTO requirement_repositories(requirement_id,repo_name,url,base_sha,head_sha,branch_status) VALUES(?,?,?,?,?,'ready')").run(id,item.repo_name,item.url,item.base,item.head||null);await audit(releaseId,userId,'requirement.adopted',{requirementId:id});})();return {message:'历史需求已同步发布基线并关联，原分支及文件保留'};
   }));
  }
- async function removeRequirements(rows:RequirementRow[],userId:string,releaseId?:string){
+ async function removeRequirements(rows:RequirementRow[],userId:string,releaseId?:string,deleteRemoteBranches=false){
   // Reserve every workspace before removing any resource, so an active task in a
   // later requirement cannot cause a partially deleted release.
   async function locked(index:number):Promise<{message:string}>{
@@ -238,6 +240,22 @@ export function createReleaseWorkflow({git=runReleaseGit,workspace=async(id,repo
     const current=await demand(row.id);
     if(current.release_id!==row.release_id)throw Error(`需求“${row.title}”的所属发布已变化，请刷新后重试`);
     if(jobs.has(row.id)||current.branch_status==='preparing')throw Error(`需求“${row.title}”的分支正在准备中，请完成后再删除`);
+   }
+   if(deleteRemoteBranches){
+    const targets:{projectId:string;url:string;branch:string;sha:string;repo:string}[]=[];
+    for(const row of rows){
+     const branch=requirementRef(row);
+     if(![`prism/requirement-${row.id}`,`prism/sit/requirement-${row.id}`].includes(branch))throw Error('仅支持删除本平台生成的需求分支');
+     const tracked=await repos(row.id,'requirement');
+     const sources=tracked.length||row.release_id?tracked:(await projectConfig(row.project_id)).repos.map(repo=>({repo_name:repo.name,url:repo.url}));
+     for(const item of sources){
+      const remote=await git(row.project_id,{action:'inspect',url:item.url,branch});
+      if(remote.sha)targets.push({projectId:row.project_id,url:item.url,branch,sha:remote.sha,repo:item.repo_name});
+     }
+    }
+    // Read every target before deleting any. Each deletion checks its expected
+    // SHA again atomically; a failure retains platform records and local files.
+    for(const target of targets){try{await git(target.projectId,{action:'delete',url:target.url,branch:target.branch,expectedTarget:target.sha});}catch(error){throw Error(`${target.repo}：${(error as Error).message}；需求及工作区保留，部分远端分支可能已删除，可重试`);}}
    }
    for(const row of rows)await removeWorkspace(row.id);
    const sessions:string[]=[];
@@ -253,7 +271,7 @@ export function createReleaseWorkflow({git=runReleaseGit,workspace=async(id,repo
      await db().prepare('DELETE FROM merge_requests WHERE requirement_id=?').run(row.id);
      await db().prepare('DELETE FROM requirement_repositories WHERE requirement_id=?').run(row.id);
      await db().prepare('DELETE FROM requirements WHERE id=?').run(row.id);
-     if(row.release_id&&!releaseId)await audit(row.release_id,userId,'requirement.deleted',{requirementId:row.id,title:row.title});
+     if(row.release_id&&!releaseId)await audit(row.release_id,userId,'requirement.deleted',{requirementId:row.id,title:row.title,deleteRemoteBranches});
     }
     if(releaseId){
      await db().prepare('DELETE FROM merge_requests WHERE release_id=?').run(releaseId);
@@ -264,13 +282,14 @@ export function createReleaseWorkflow({git=runReleaseGit,workspace=async(id,repo
    })();
    for(const row of rows)workspaceEvents.emit('deleted',row.id);
    for(const session of sessions)conversationEvents.emit(session);
-   return {message:releaseId?'发布、关联需求及工作区已删除，远端 Git 分支保留':'需求及工作区已删除，远端 Git 分支保留'};
+   return {message:releaseId?'发布、关联需求及工作区已删除，远端 Git 分支保留':deleteRemoteBranches?'需求、工作区及远端需求分支已删除':'需求及工作区已删除，已推送的远端 Git 分支保留'};
   }
   return locked(0);
  }
- async function deleteRequirement(id:string,userId:string){
+ async function deleteRequirement(id:string,userId:string,options:{deleteRemoteBranches?:boolean}={}){
+  if(options.deleteRemoteBranches!==undefined&&typeof options.deleteRemoteBranches!=='boolean')throw Error('远端分支删除选项无效');
   const req=await demand(id);await role(req.project_id,userId,true);
-  const remove=()=>removeRequirements([req],userId);
+  const remove=()=>removeRequirements([req],userId,undefined,options.deleteRemoteBranches===true);
   return req.release_id?exclusive(req.release_id,'delete-requirement',()=>remove()):remove();
  }
  async function deleteRelease(id:string,userId:string){

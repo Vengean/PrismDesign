@@ -23,7 +23,7 @@ export function createReleaseRouter(service:ReturnType<typeof createReleaseWorkf
  route('get','/:id/releases/:releaseId','viewer',req=>service.detail(String(req.params.releaseId),req.user!.userId));
  route('delete','/:id/releases/:releaseId','admin',req=>service.deleteRelease(String(req.params.releaseId),req.user!.userId));
  route('post','/:id/releases/:releaseId/requirements','editor',req=>service.createRequirement(String(req.params.id),String(req.params.releaseId),req.user!.userId,req.body),202);
- route('delete','/:id/requirements/:requirementId','admin',req=>service.deleteRequirement(String(req.params.requirementId),req.user!.userId));
+ route('delete','/:id/requirements/:requirementId','admin',req=>service.deleteRequirement(String(req.params.requirementId),req.user!.userId,{deleteRemoteBranches:req.body?.deleteRemoteBranches}));
  route('post','/:id/releases/:releaseId/retry','admin',req=>service.retryRelease(String(req.params.releaseId),req.user!.userId));
  route('post','/:id/releases/:releaseId/sync','editor',req=>service.syncRemote(String(req.params.releaseId),req.user!.userId));
  route('post','/:id/releases/:releaseId/freeze','admin',req=>service.freeze(String(req.params.releaseId),req.user!.userId,true));

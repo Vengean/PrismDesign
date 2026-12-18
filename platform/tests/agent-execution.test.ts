@@ -34,11 +34,63 @@ test('business file edits do not restart the model; cancellation and readonly tu
  await runWithConfigurationRefresh(provider,root,'c','r','read',()=>{},new AbortController().signal,{readOnly:true});assert.equal(calls,1);
  await assert.rejects(()=>runWithConfigurationRefresh(provider,root,'c','r','cancel',()=>{},AbortSignal.abort()),/abort/i);
 }));
-test('Codex rebuilds the native client each turn and resumes the same thread with current shared config',async()=>workspace(async root=>{
+test('Codex reuses the native client and thread, refreshing only when configuration changes',async()=>workspace(async root=>{
  const old=process.env.CODEX_HOME;process.env.CODEX_HOME=path.join(root,'auth');
  let clients=0;const starts:string[]=[],resumes:string[]=[];
  const thread=(id:string)=>({id,async runStreamed(){return {events:(async function*(){yield {type:'item.completed',item:{type:'agent_message',id:'r',text:'done'}};})()};}});
  const provider=new CodexProvider(root,()=>{clients++;return {startThread(){starts.push('thread');return thread('thread');},resumeThread(id:string){resumes.push(id);return thread(id);}} as any;});
- try{await provider.run('c','r','first',()=>{});await provider.run('c','r2','continue',()=>{});assert.equal(clients,2);assert.equal(starts.length,1);assert.deepEqual(resumes,['thread']);}
+ try{await provider.run('c','r','first',()=>{});await provider.run('c','r2','continue',()=>{});assert.equal(clients,1);assert.equal(starts.length,1);assert.deepEqual(resumes,[]);fs.writeFileSync(path.join(root,'.mcp.json'),JSON.stringify({mcpServers:{}}));await provider.run('c','r3','new config',()=>{});assert.equal(clients,2);assert.deepEqual(resumes,['thread']);}
  finally{provider.close();if(old===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=old;}
+}));
+
+test('Codex preserves the structured capacity error when SDK subsequently throws a generic exit error',async()=>workspace(async root=>{
+ let calls=0,waits=0;
+ const thread=()=>({id:'capacity-thread',async runStreamed(){calls++;return {events:(async function*(){yield {type:'turn.failed',error:{message:'Selected model is at capacity. Please try a different model.'}};throw Error('Codex Exec exited with code 1: Reading prompt from stdin...');})()};}});
+ const provider=new CodexProvider(root,()=>({startThread:thread,resumeThread:thread}) as any,async()=>{waits++;});
+ try{await assert.rejects(()=>provider.run('c','r','implement',()=>{}),error=>error instanceof Error&&/model is at capacity/.test(error.message)&&!error.message.includes('Reading prompt'));assert.equal(calls,2);assert.equal(waits,1);}
+ finally{provider.close();}
+}));
+test('Codex retries model capacity once before activity, then returns the actual successful answer',async()=>workspace(async root=>{
+ let calls=0;
+ const thread=()=>({id:'retry-thread',async runStreamed(){const attempt=++calls;return {events:(async function*(){if(attempt===1){yield {type:'turn.failed',error:{message:'Selected model is at capacity.'}};throw Error('Codex Exec exited with code 1');}yield {type:'item.completed',item:{type:'agent_message',id:'final',text:'Implemented'}};})()};}});
+ const provider=new CodexProvider(root,()=>({startThread:thread,resumeThread:thread}) as any,async()=>{});
+ try{const result=await provider.run('c','r','implement',()=>{});assert.equal(result.message,'Implemented');assert.equal(calls,2);}
+ finally{provider.close();}
+}));
+test('Codex never retries after tool activity, unreported file writes, or cancellation',async()=>workspace(async root=>{
+ for(const mode of ['tool','file','cancel']){
+  let calls=0;const controller=new AbortController();
+  const thread=()=>({id:'unsafe-thread',async runStreamed(){calls++;return {events:(async function*(){if(mode==='tool')yield {type:'item.started',item:{type:'command_execution',id:'tool',command:'perform action',status:'in_progress',aggregated_output:''}};if(mode==='file')fs.writeFileSync(path.join(root,'changed.txt'),'side effect');if(mode==='cancel')controller.abort();yield {type:'turn.failed',error:{message:'Selected model is at capacity.'}};throw Error('Codex Exec exited with code 1');})()};}});
+  const provider=new CodexProvider(root,()=>({startThread:thread,resumeThread:thread}) as any,async()=>{assert.fail('unsafe retry');});
+  try{await assert.rejects(()=>provider.run('c','r','implement',()=>{},controller.signal));assert.equal(calls,1);}
+  finally{provider.close();}
+ }
+}));
+
+test('Codex conversation identity is independent of per-run routing and survives provider restart',async()=>workspace(async root=>{
+ let clients=0,starts=0;const resumed:string[]=[],seen:{id:string;message:string;readonly:boolean|undefined}[]=[];
+ const thread=(id:string,options:any)=>({id,async runStreamed(message:string){seen.push({id,message,readonly:options.sandboxMode==='read-only'});return {events:(async function*(){yield {type:'thread.started',thread_id:id};yield {type:'item.completed',item:{type:'agent_message',id:'reply',text:'reply'}};})()};}});
+ const factory=()=>{clients++;return {startThread(options:any){return thread('thread-'+(++starts),options);},resumeThread(id:string,options:any){resumed.push(id);return thread(id,options);}} as any;};
+ let provider=new CodexProvider(root,factory);
+ try{
+  await provider.run('platform-browser-s-run1','r1','first task',()=>{},undefined,{conversationId:'platform-s'});
+  await provider.run('platform-s-run2','r2','continue',()=>{},undefined,{conversationId:'platform-s'});
+  assert.equal(clients,1);assert.equal(starts,1);assert.equal(seen[0].id,seen[1].id);
+  await provider.run('platform-browser-test-s-run3','r3','verify only',()=>{},undefined,{conversationId:'platform-s',readOnly:true});
+  assert.equal(clients,1);assert.equal(seen[2].id,'thread-1');assert.equal(seen[2].readonly,true);
+  provider.close();provider=new CodexProvider(root,factory);
+  await provider.run('platform-s-run4','r4','after restart',()=>{},undefined,{conversationId:'platform-s'});
+  assert.equal(starts,1);assert.equal(seen.at(-1)!.id,'thread-1');assert.equal(seen.at(-1)!.readonly,false);
+  provider.refreshConfiguration();await provider.run('platform-s-run5','r5','after refresh',()=>{},undefined,{conversationId:'platform-s'});
+  assert.equal(starts,1);assert.equal(seen.at(-1)!.id,'thread-1');
+  await provider.run('other-route','r6','separate requirement',()=>{},undefined,{conversationId:'platform-other'});assert.equal(starts,2);
+  provider.clearSession('platform-s');await provider.run('platform-s-run7','r7','explicit reset',()=>{},undefined,{conversationId:'platform-s'});assert.equal(starts,3);
+ }finally{provider.close();}
+}));
+
+test('Codex saves thread IDs before a turn ends and restores them after interrupted execution',async()=>workspace(async root=>{
+ const first=new CodexProvider(root,()=>({startThread(){return {id:null,async runStreamed(){return {events:(async function*(){yield {type:'thread.started',thread_id:'interrupted-thread'};throw Error('connection lost');})()};}};}}) as any);
+ try{await assert.rejects(()=>first.run('route-1','r1','task',()=>{},undefined,{conversationId:'platform-s'}),/connection lost/);}finally{first.close();}
+ let resumed='';const next=new CodexProvider(root,()=>({startThread(){assert.fail('must restore existing context');},resumeThread(id:string){resumed=id;return {id,async runStreamed(){return {events:(async function*(){yield {type:'item.completed',item:{type:'agent_message',id:'reply',text:'continued'}};})()};}};}}) as any);
+ try{await next.run('route-2','r2','continue',()=>{},undefined,{conversationId:'platform-s'});assert.equal(resumed,'interrupted-thread');}finally{next.close();}
 }));

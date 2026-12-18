@@ -13,7 +13,7 @@ import {StudioPanel} from './StudioPanel';
 import type {AnnotationAdapter} from './annotations.js';
 import type {ReactNode} from 'react';
 
-export function PlatformPanel({context,contextError,request,live=pageConversationLive,files,annotations,actions,surface,browser,headerOverlay,enabled=true}:{headerOverlay?:ReactNode;enabled?:boolean;contextError?:string;surface:'widget'|'extension';context:PlatformContext;request:PlatformRequest;live?:ConversationLive;files?:AttachmentClient;annotations:AnnotationAdapter;actions?:ReactNode;browser?:{prepare:()=>Promise<string>}}){
+export function PlatformPanel({draftScope,context,contextError,request,live=pageConversationLive,files,annotations,actions,surface,browser,headerOverlay,enabled=true}:{draftScope?:string;headerOverlay?:ReactNode;enabled?:boolean;contextError?:string;surface:'widget'|'extension';context:PlatformContext;request:PlatformRequest;live?:ConversationLive;files?:AttachmentClient;annotations:AnnotationAdapter;actions?:ReactNode;browser?:{prepare:()=>Promise<string>}}){
  const pageFiles=useMemo(()=>pageAttachmentClient(context.sessionId),[context.sessionId]),attachmentClient=files||pageFiles;
  const [value,setValue]=useState<PlatformConversation>(),[error,setError]=useState(''),[posting,setPosting]=useState(false);
  const [connectionError,setConnectionError]=useState('');
@@ -76,7 +76,7 @@ export function PlatformPanel({context,contextError,request,live=pageConversatio
  if(value?.restricted)result.push({role:'ai',content:value.active_run?.status==='interrupted'?'任务已中断，请联系项目编辑成员重启环境。':value.active_run?'Agent 正在处理此需求。':'当前仅开放协作状态，完整对话仅编辑成员可见。',timestamp:0});
  return result;},[value,error,optimistic]);
  const progress=useMemo(()=>conversationProgress(value),[value]);
- const blockedReason=active?.status==='interrupted'?'任务已中断，消息仍可发送；恢复需求环境后继续处理。':value?.agent_paused?'Agent 暂停处理，发送新消息或恢复需求环境后可继续。':'';
+ const blockedReason=active?.status==='interrupted'?'任务已中断，消息仍可发送；恢复需求环境后继续处理。':value?.agent_paused?'上一轮执行失败，自动处理已暂停；可发送新消息重试，具体原因见上一条回复。':'';
  const mentionKey=`prism-mention-seen:${context.sessionId}:${context.userId}`;
  const [mentionTarget,setMentionTarget]=useState<{id:string;seq:number}>();
  useEffect(()=>{
@@ -104,6 +104,7 @@ export function PlatformPanel({context,contextError,request,live=pageConversatio
   setError('');setPosting(true);try{const bindingId=await browser.prepare();await request('/testing/start?sessionId='+encodeURIComponent(context.sessionId),'POST',{bindingId,goal:verification.goal,proposedChecks:verification.proposedChecks,requestId:requestId()});}catch(error){setError(connectionMessage(error));}finally{setPosting(false);}
  }
  const chat:ChatState={
+  draftScope,
   waitingMessageId:pendingMessageBoundary(value),
   uploadAttachment:(file,signal,onProgress)=>attachmentClient.upload(file,signal,onProgress),
   removeAttachment:id=>attachmentClient.remove(id),

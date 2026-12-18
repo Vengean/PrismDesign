@@ -62,17 +62,16 @@ const output=(type,data)=>console.log(JSON.stringify({type,data}));
  ws.addEventListener('close',()=>{if(!finished)requestController.abort(Error('Agent 事件连接中断，当前任务状态无法确认'));});
  ws.addEventListener('error',()=>{if(!finished)requestController.abort(Error('Agent 事件连接异常，当前任务状态无法确认'));});
   output('bridge.dispatch',{});
-  const {result,httpOk}=await requestAgentChat(headers,JSON.stringify({message:input.message,runId:input.runId,pageUrl:input.browser?.pageUrl,capabilities:{browserInteraction:!!input.browser,automatedTesting:!!input.browser,currentTab:!!input.browser,verifyOnly:!!input.browser?.verifyOnly}}),requestController.signal);
+  const {result,httpOk}=await requestAgentChat(headers,JSON.stringify({message:input.message,runId:input.runId,conversationId:input.conversationId,pageUrl:input.browser?.pageUrl,capabilities:{browserInteraction:!!input.browser,automatedTesting:!!input.browser,currentTab:!!input.browser,verifyOnly:!!input.browser?.verifyOnly}}),requestController.signal);
   output('bridge.result',{...result,httpOk});
  }finally{
   finished=true;
-  await fetch('http://127.0.0.1:9527/api/session',{method:'DELETE',headers,signal:AbortSignal.timeout(5000)}).catch(()=>{});
   ws.close();browserInput?.close();if(input.browser||input.projectTools)process.stdin.pause();
  }
 })().catch(e=>{output('bridge.error',{message:[e.message,e.cause?.code,e.cause?.message].filter(Boolean).join(' · ')});process.exitCode=1;});
 `;
 export interface AgentTransport {
- run(requirementId:string,input:{runId:string;clientId:string;message:string;browser?:BrowserTransport;projectTools?:ProjectToolTransport},onEvent:(event:RuntimeEvent)=>void|Promise<void>):Promise<void>;
+ run(requirementId:string,input:{runId:string;clientId:string;conversationId?:string;message:string;browser?:BrowserTransport;projectTools?:ProjectToolTransport},onEvent:(event:RuntimeEvent)=>void|Promise<void>):Promise<void>;
  cancel(requirementId:string,runId:string,clientId:string):Promise<void>;
 }
 export const dockerAgentTransport:AgentTransport={

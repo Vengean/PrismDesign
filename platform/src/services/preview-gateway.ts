@@ -34,7 +34,8 @@ export async function issueRuntimeLink(id:string,userId:string,kind:'preview'|'i
   const url=new URL(`/__prism_open`,gateway.origin || `http://${authority}:${gateway.port}`);
   url.searchParams.set('ticket',gateway.issue(userId));return url.toString();
 }
-export async function createGateway(id:string,kind:'preview'|'ide',servicePort?:number,platformOrigin?:string,resolvePort=runtimePort) {
+export async function createGateway(id:string,kind:'preview'|'ide',servicePort?:number,platformOrigin?:string,resolvePort=runtimePort,access?:{canOpen:(userId:string)=>Promise<boolean>;loginUrl:()=>string}) {
+  const allowed=(userId:string)=>access?access.canOpen(userId):canOpenRuntime(id,userId,kind);
   // Confirm the target exists before allocating a public listener.
   await resolvePort(id,kind);
   const unified=previewHostConfig();
@@ -45,7 +46,7 @@ export async function createGateway(id:string,kind:'preview'|'ide',servicePort?:
   async function session(req:http.IncomingMessage){
     const token=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
     const value=token?sessions.get(token):undefined;
-    return value && value.until>Date.now() && (await canOpenRuntime(id,value.userId,kind))?value:undefined;
+    return value && value.until>Date.now() && (await allowed(value.userId))?value:undefined;
   }
   function sameOrigin(req:http.IncomingMessage) {
     return !req.headers.origin || req.headers.origin===(origin || `http://${req.headers.host}`);
@@ -70,13 +71,13 @@ export async function createGateway(id:string,kind:'preview'|'ide',servicePort?:
     res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cache-Control','no-store');
     async function login(){
      try{
-      const target=previewLoginUrl({projectId:(await requirement(id)).project_id,requirementId:id,kind,servicePort,path:url.pathname==='/__prism_open'?'/':url.pathname+url.search,host:req.headers.host||'localhost',platformOrigin});
+      const target=access?access.loginUrl():previewLoginUrl({projectId:(await requirement(id)).project_id,requirementId:id,kind,servicePort,path:url.pathname==='/__prism_open'?'/':url.pathname+url.search,host:req.headers.host||'localhost',platformOrigin});
       res.writeHead(302,{Location:target});res.end();
      }catch{res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8'});res.end('平台访问地址不可用，请从 Prism Studio 重新打开预览。');}
     }
     if(url.pathname==='/__prism_open') {
       const ticket=url.searchParams.get('ticket') || '';const value=tickets.get(ticket);tickets.delete(ticket);
-      if(!value || value.until<Date.now() || !(await canOpenRuntime(id,value.userId,kind))){if(isPreviewNavigation(req,url.pathname)){(await login());return;}res.writeHead(403);res.end('链接已失效，请从平台重新打开。');return;}
+      if(!value || value.until<Date.now() || !(await allowed(value.userId))){if(isPreviewNavigation(req,url.pathname)){(await login());return;}res.writeHead(403);res.end('链接已失效，请从平台重新打开。');return;}
       const token=crypto.randomBytes(32).toString('hex');sessions.set(token,{userId:value.userId,until:Date.now()+8*3600000});
       res.setHeader('Set-Cookie',`${cookie}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800${unified?'; Secure':''}`);
       res.writeHead(302,{Location:safePreviewPath(url.searchParams.get('path'))});res.end();return;

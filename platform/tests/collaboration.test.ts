@@ -116,3 +116,13 @@ test('metadata-only questions and mentions still add one visible mention per mem
  assert.equal(reply.body,'@alice\n\n请确认。\n\n@bob 颜色？\n\nbob 尺寸？');
  assert.deepEqual(reply.mentions,['bob','alice']);
 });
+
+test('members share the stable model conversation while each run retains separate routing and history stays optional',async()=>{
+ const id=await demand(),other=await demand();const seen:{conversationId?:string;clientId:string;runId:string;message:string}[]=[];
+ const service=createConversationService({async run(_id,input,event){seen.push(input);await event({type:'bridge.result',data:{success:true,message:result('reply')}});},async cancel(){}},{debounceMs:0,autowake:false});services.push(service);
+ const first=await service.submit(id,'alice','记录偏好','context-first-01');await service.wait(first.id);
+ const next=await service.submit(id,'bob','沿用之前偏好','context-second-01');await service.wait(next.id);
+ const separate=await service.submit(other,'alice','其他需求','context-other-01');await service.wait(separate.id);
+ assert.ok(seen[0].conversationId);assert.equal(seen[0].conversationId,seen[1].conversationId);assert.notEqual(seen[0].clientId,seen[1].clientId);assert.notEqual(seen[0].runId,seen[1].runId);assert.notEqual(seen[0].conversationId,seen[2].conversationId);
+ assert.match(seen[1].message,/不要求每轮查询历史/);assert.ok(!seen[1].message.includes('历史正文未自动注入'));
+});

@@ -22,7 +22,7 @@ const project=(await createProject('host routing','','owner',[{userId:'live-edit
 (await getDb().prepare('INSERT INTO project_sessions(id,requirement_id) VALUES(?,?)').run(crypto.randomUUID(),id));
 after(async()=>{await closePreviewHosts();(await getDb().close());rmSync(dir,{recursive:true,force:true});});
 async function listen(server:net.Server){await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));return (server.address() as net.AddressInfo).port;}
-function request(port:number,host:string,url='/',headers:Record<string,string>={}){return new Promise<{status:number;headers:http.IncomingHttpHeaders;body:string}>((resolve,reject)=>{http.get({hostname:'127.0.0.1',port,path:url,headers:{Host:host,...headers}},res=>{let body='';res.setEncoding('utf8');res.on('data',s=>body+=s);res.on('end',()=>resolve({status:res.statusCode!,headers:res.headers,body}));}).on('error',reject);});}
+function request(port:number,host:string,url='/',headers:Record<string,string>={}){return new Promise<{status:number;headers:http.IncomingHttpHeaders;body:string}>((resolve,reject)=>{http.get({agent:false,hostname:'127.0.0.1',port,path:url,headers:{Host:host,...headers}},res=>{let body='';res.setEncoding('utf8');res.on('data',s=>body+=s);res.on('end',()=>resolve({status:res.statusCode!,headers:res.headers,body}));}).on('error',reject);});}
 test('production gateway config requires a separate HTTPS management origin',()=>{
  process.env.PRISM_PREVIEW_DOMAIN='preview.example.test';process.env.PRISM_PLATFORM_URL='http://studio.example.test';assert.throws(previewHostConfig,/HTTPS/);
  process.env.PRISM_PLATFORM_URL='https://p.preview.example.test';assert.throws(previewHostConfig,/HTTPS/);
@@ -98,4 +98,19 @@ test('one loopback listener handles isolated HTTPS origins, tickets, cookies, HT
   // Revoking access must return a response rather than reject an async request handler.
   assert.equal((await request(port,host,'/',{Cookie:cookie})).status,401);
  }finally{await closePreviewHosts();app.closeAllConnections();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>app.close(()=>r()));}
+});
+
+test('project configuration gateway authorizes developers without a requirement and revokes access',async()=>{
+ const app=http.createServer((_req,res)=>res.end('Configuration editor'));const appPort=await listen(app);
+ let role='editor';
+ try{
+  const gateway=await createGateway('project-config-fixture','ide',undefined,'https://studio.example.test',async()=>appPort,{canOpen:async user=>user==='developer'&&['editor','admin'].includes(role),loginUrl:()=> 'https://studio.example.test/projects/fixture'});
+  const host=new URL(gateway.origin!).host;
+  const denied=await request(gateway.port,host,'/__prism_open?ticket='+gateway.issue('viewer'));assert.equal(denied.status,403);
+  const opened=await request(gateway.port,host,'/__prism_open?ticket='+gateway.issue('developer'));assert.equal(opened.status,302);
+  const cookie=opened.headers['set-cookie']![0].split(';')[0];
+  const page=await request(gateway.port,host,'/',{Cookie:cookie,Origin:gateway.origin!});assert.equal(page.status,200);assert.equal(page.body,'Configuration editor');
+  role='viewer';assert.equal((await request(gateway.port,host,'/',{Cookie:cookie})).status,401);
+  const login=await request(gateway.port,host,'/',{Accept:'text/html'});assert.equal(login.headers.location,'https://studio.example.test/projects/fixture');
+ }finally{await new Promise<void>(r=>app.close(()=>r()));}
 });

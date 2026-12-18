@@ -11,6 +11,7 @@ const {initProjectTables,createProject,emptyConfig}=await import('../src/service
 const {createReleaseWorkflow}=await import('../src/services/release-workflow.js');
 const {releaseGitProgram}=await import('../src/services/release-git.js');
 const {gitOperationScript}=await import('../src/services/requirement-git.js');
+const {prepareWorkspaceRepositoriesProgram}=await import('../src/services/workspace-repositories.js');
 const {startRuntime}=await import('../src/services/requirement-runtime.js');
 const {canOpenRuntime}=await import('../src/services/preview-gateway.js');
 await initProjectTables();await createUser('editor','fixture');await createUser('viewer','fixture');
@@ -18,10 +19,13 @@ function git(cwd:string,...args:string[]){return execFileSync('git',['-c','core.
 function remote(name:string){const url=path.join(root,name+'.git'),work=path.join(root,name+'-seed');fs.mkdirSync(url);git(url,'init','--bare');fs.mkdirSync(work);git(work,'init','-b','main');fs.writeFileSync(path.join(work,'base.txt'),'baseline\n');git(work,'add','.');git(work,'commit','-m','baseline');git(work,'tag','v1');git(work,'remote','add','origin',url);git(work,'push','origin','main','--tags');return {url,work,sha:git(work,'rev-parse','HEAD')};}
 const first=remote('app'),second=remote('other');
 const project=await createProject('Release fixture','','owner',[{userId:'editor',role:'editor'},{userId:'viewer',role:'viewer'}],{...emptyConfig,gitAuth:{mode:'token',sshPort:22,token:'fixture-only'},repos:[{name:'app',url:first.url,branch:'main'}]});
-let pushFailure:boolean|string=false,mergeFailure='',cleanupFailure='',calls:string[]=[],removed:string[]=[];
+let pushFailure:boolean|string=false,mergeFailure='',deleteFailure='',cleanupFailure='',calls:string[]=[],removed:string[]=[];
 function run(job:unknown){let output:string;try{output=execFileSync(process.execPath,['-e',releaseGitProgram,JSON.stringify(job)],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}catch(e){output=String((e as any).stdout);}const result=JSON.parse(output.trim().split('\n').at(-1)!);if(!result.success)throw Error(result.error);return result;}
-async function local(id:string,repo:string){const directory=path.join(root,id),cwd=path.join(directory,repo);if(!fs.existsSync(cwd)){fs.mkdirSync(directory,{recursive:true});const record=await getDb().prepare('SELECT * FROM requirements WHERE id=?').get(id),source=await getDb().prepare('SELECT * FROM requirement_repositories WHERE requirement_id=? AND repo_name=?').get(id,repo);execFileSync('git',['clone','-b',record.branch_name,source.url,cwd],{stdio:'pipe'});git(cwd,'config','user.name','Fixture');git(cwd,'config','user.email','fixture@example.test');}return {directory,cwd};}
-const service=createReleaseWorkflow({removeWorkspace:async id=>{if(cleanupFailure===id)throw Error('fixture cleanup failed');removed.push(id);},git:async(_project,job)=>{calls.push(job.action);if(job.action==='merge'&&job.url===mergeFailure)throw Error('fixture remote unavailable');return run(job);},workspace:async(id,repo,action,releaseBranch)=>{calls.push(action);if(action==='push'&&(pushFailure===true||pushFailure===repo))return {success:false,message:'fixture Push failed'};const {directory}=await local(id,repo),record=await getDb().prepare('SELECT branch_name FROM requirements WHERE id=?').get(id);let output:string;try{output=execFileSync(process.execPath,['-e',gitOperationScript,JSON.stringify({root:directory,repo,branch:record.branch_name,action,releaseBranch})],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}catch(e){output=String((e as any).stdout);}return JSON.parse(output.trim());}});
+async function local(id:string,repo:string){const directory=path.join(root,id),cwd=path.join(directory,repo);if(!fs.existsSync(cwd)){
+ fs.mkdirSync(directory,{recursive:true});const record=await getDb().prepare('SELECT * FROM requirements WHERE id=?').get(id),source=await getDb().prepare('SELECT * FROM requirement_repositories WHERE requirement_id=? AND repo_name=?').get(id,repo),release=await getDb().prepare('SELECT branch_name FROM releases WHERE id=?').get(record.release_id);
+ execFileSync(process.execPath,['-e',prepareWorkspaceRepositoriesProgram],{env:{...process.env,PRISM_WORKSPACE_ROOT:directory,PRISM_BRANCH:record.branch_name,PRISM_REPOS:JSON.stringify([{name:repo,url:source.url,branch:release.branch_name,baseSha:source.base_sha}])},stdio:'pipe'});
+ git(cwd,'config','user.name','Fixture');git(cwd,'config','user.email','fixture@example.test');}return {directory,cwd};}
+const service=createReleaseWorkflow({removeWorkspace:async id=>{if(cleanupFailure===id)throw Error('fixture cleanup failed');removed.push(id);},git:async(_project,job)=>{calls.push(job.action);if(job.action==='delete'&&job.url===deleteFailure)throw Error('fixture deletion unavailable');if(job.action==='merge'&&job.url===mergeFailure)throw Error('fixture remote unavailable');return run(job);},workspace:async(id,repo,action,releaseBranch)=>{calls.push(action);if(action==='push'&&(pushFailure===true||pushFailure===repo))return {success:false,message:'fixture Push failed'};const {directory}=await local(id,repo),record=await getDb().prepare('SELECT branch_name FROM requirements WHERE id=?').get(id);let output:string;try{output=execFileSync(process.execPath,['-e',gitOperationScript,JSON.stringify({root:directory,repo,branch:record.branch_name,action,releaseBranch})],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}catch(e){output=String((e as any).stdout);}return JSON.parse(output.trim());}});
 async function release(projectId=project){const result=await service.createRelease(projectId,'owner',{name:'Release',baseRefs:{app:'v1'}});await service.wait(result.id);assert.equal((await service.detail(result.id,'owner')).branch_status,'ready');return result.id;}
 async function demand(releaseId:string,projectId=project){const result=await service.createRequirement(projectId,releaseId,'editor',{title:'Feature'});await service.wait(result.id);const row=await getDb().prepare('SELECT * FROM requirements WHERE id=?').get(result.id);assert.equal(row.branch_status,'ready',row.branch_error);return row;}
 async function change(id:string,repo='app',file='feature.txt'){const {cwd}=await local(id,repo);fs.writeFileSync(path.join(cwd,file),id+Math.random());git(cwd,'add','.');git(cwd,'commit','-m','feature');return git(cwd,'rev-parse','HEAD');}
@@ -62,6 +66,7 @@ test('cascade deletion checks every workspace, cleans related records, and prese
  const {initConversationTables}=await import('../src/services/conversations.js');await initConversationTables();
  const {initRuntimeTables,withGitOperation}=await import('../src/services/requirement-runtime.js');await initRuntimeTables();
  const id=await release(),req=await demand(id),second=await demand(id),detail=await service.detail(id,'owner');
+ for(const target of [req,second])run({action:'create',url:first.url,branch:target.branch_name,sha:first.sha});
  const sid=(await getDb().prepare('SELECT id FROM project_sessions WHERE requirement_id=?').get(second.id)).id;
  await getDb().prepare("INSERT INTO conversation_runs(id,requirement_id,session_id,user_id,request_id,status) VALUES('delete-run',?,?,?,'delete-request','running')").run(second.id,sid,'editor');
  await getDb().prepare("INSERT INTO conversation_messages(id,session_id,run_id,role,body) VALUES('delete-message',?,'delete-run','assistant','history')").run(sid);
@@ -114,7 +119,7 @@ test('workspace destruction uses exact mode-specific resources and is retryable'
 
 test('release workflow uses real Git refs, manual sync and Push-before-application',async t=>{
  const releaseId=await release();const detail=await service.detail(releaseId,'owner');
- await t.test('records immutable source SHAs and creates requirement from the release HEAD',async()=>{assert.equal(detail.repositories[0].base_sha,first.sha);assert.equal(run({action:'head',url:first.url,branch:detail.branch_name}).sha,first.sha);await assert.rejects(()=>service.createRequirement(project,releaseId,'viewer',{title:'Denied'}));await assert.rejects(()=>service.createRelease(project,'viewer',{name:'Denied'}));const req=await demand(releaseId);assert.equal((await getDb().prepare('SELECT base_sha FROM requirement_repositories WHERE requirement_id=?').get(req.id)).base_sha,first.sha);});
+ await t.test('records immutable source SHAs and creates requirement from the release HEAD',async()=>{assert.equal(detail.repositories[0].base_sha,first.sha);assert.equal(run({action:'head',url:first.url,branch:detail.branch_name}).sha,first.sha);await assert.rejects(()=>service.createRequirement(project,releaseId,'viewer',{title:'Denied'}));await assert.rejects(()=>service.createRelease(project,'viewer',{name:'Denied'}));calls=[];const req=await demand(releaseId);assert.ok(!calls.includes('create'));assert.ok(!calls.includes('push'));assert.equal(run({action:'inspect',url:first.url,branch:req.branch_name}).sha,'');assert.equal((await getDb().prepare('SELECT base_sha FROM requirement_repositories WHERE requirement_id=?').get(req.id)).base_sha,first.sha);});
  const req=await demand(releaseId);const sha=await change(req.id);
  await t.test('dirty worktree and failed Push never create an application',async()=>{const {cwd}=await local(req.id,'app');fs.writeFileSync(path.join(cwd,'dirty.txt'),'dirty');calls=[];await assert.rejects(()=>service.requestMerge(req.id,'editor'),/提交/);assert.ok(!calls.includes('push'));fs.unlinkSync(path.join(cwd,'dirty.txt'));pushFailure=true;await assert.rejects(()=>service.requestMerge(req.id,'editor'),/Push failed/);pushFailure=false;assert.equal((await getDb().prepare('SELECT count(*) AS n FROM merge_requests').get()).n,0);});
  let requestId='';
@@ -168,7 +173,7 @@ test('HTTP permissions bind actions to the URL project and restrict viewer data'
  const {default:express}=await import('express'),{createReleaseRouter}=await import('../src/routes/releases.js'),{signToken}=await import('../src/middleware/auth.js');
  const app=express();app.use(express.json());app.use('/api/projects',createReleaseRouter(service));const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
  try{const address=server.address() as {port:number},releaseId=(await getDb().prepare('SELECT id FROM releases WHERE project_id=? LIMIT 1').get(project)).id,req=(await getDb().prepare('SELECT id FROM requirements WHERE project_id=? LIMIT 1').get(project)).id,other=(await getDb().prepare('SELECT id FROM projects WHERE id<>? LIMIT 1').get(project)).id;
- const call=(user:string,url:string,method='POST',body:unknown={})=>fetch(`http://127.0.0.1:${address.port}/api/projects/${url}`,{method,headers:{Authorization:'Bearer '+signToken({userId:user,role:user==='owner'?'admin':'user'}),'content-type':'application/json'},...(method==='POST'?{body:JSON.stringify(body)}:{})});
+ const call=(user:string,url:string,method='POST',body:unknown={})=>fetch(`http://127.0.0.1:${address.port}/api/projects/${url}`,{method,headers:{Authorization:'Bearer '+signToken({userId:user,role:user==='owner'?'admin':'user'}),'content-type':'application/json'},...(['POST','DELETE'].includes(method)?{body:JSON.stringify(body)}:{})});
  assert.equal((await call('editor',`${project}/repository-branches?repo=app`,'GET')).status,200);
  assert.equal((await call('viewer',`${project}/repository-branches?repo=app`,'GET')).status,403);
  const created=await call('editor',`${project}/releases`,'POST',{name:'HTTP developer release'});assert.equal(created.status,202);await service.wait((await created.json()).id);
@@ -188,9 +193,41 @@ test('HTTP permissions bind actions to the URL project and restrict viewer data'
  assert.equal((await call('viewer',`${project}/requirements/${req}`,'DELETE')).status,403);
  assert.equal((await call('owner',`${other}/requirements/${req}`,'DELETE')).status,403);
  const disposable=await release(),child=await demand(disposable);
- assert.equal((await call('owner',`${project}/requirements/${child.id}`,'DELETE')).status,200);
+ run({action:'create',url:first.url,branch:child.branch_name,sha:first.sha});
+ assert.equal((await call('owner',`${project}/requirements/${child.id}`,'DELETE',{deleteRemoteBranches:'yes'})).status,409);
+ assert.equal((await call('owner',`${project}/requirements/${child.id}`,'DELETE',{deleteRemoteBranches:true})).status,200);
+ assert.equal(run({action:'inspect',url:first.url,branch:child.branch_name}).sha,'');
  const cascade=await demand(disposable);assert.equal((await call('owner',`${project}/releases/${disposable}`,'DELETE')).status,200);
  assert.equal((await getDb().prepare('SELECT count(*) AS n FROM requirements WHERE id=?').get(cascade.id)).n,0);
  const view=await call('viewer',`${project}/releases/${releaseId}`,'GET');assert.equal(view.status,200);const data=await view.json();assert.deepEqual(data.requests,[]);assert.deepEqual(data.repositories,[]);
  }finally{await new Promise<void>(r=>server.close(()=>r()));}
+});
+
+test('unpushed requirements can be deleted without writing remote refs',async()=>{
+ const id=await release();calls=[];const req=await demand(id);assert.ok(!calls.includes('create'));
+ await service.deleteRequirement(req.id,'owner',{deleteRemoteBranches:true});assert.ok(!calls.includes('delete'));assert.equal(run({action:'inspect',url:first.url,branch:req.branch_name}).sha,'');
+});
+test('deleting pushed requirements defaults to retaining remote refs and supports explicit cleanup',async()=>{
+ const id=await release(),kept=await demand(id),removed=await demand(id);const sha=await change(kept.id,'app','keep.txt');await service.requestMerge(kept.id,'editor');
+ await service.deleteRequirement(kept.id,'owner');assert.equal(run({action:'head',url:first.url,branch:kept.branch_name}).sha,sha);
+ await change(removed.id,'app','remove.txt');await service.requestMerge(removed.id,'editor');await service.deleteRequirement(removed.id,'owner',{deleteRemoteBranches:true});assert.equal(run({action:'inspect',url:first.url,branch:removed.branch_name}).sha,'');
+});
+test('remote deletion uses exact-SHA leases and refuses release or changed branches',()=>{
+ const branch='prism/requirement-delete-fixture';run({action:'create',url:second.url,branch,sha:second.sha});
+ assert.throws(()=>run({action:'delete',url:second.url,branch,expectedTarget:'a'.repeat(40)}),/变化/);
+ assert.equal(run({action:'head',url:second.url,branch}).sha,second.sha);
+ assert.throws(()=>run({action:'delete',url:second.url,branch:'main',expectedTarget:second.sha}),/参数/);
+ run({action:'delete',url:second.url,branch,expectedTarget:second.sha});assert.equal(run({action:'inspect',url:second.url,branch}).sha,'');
+ run({action:'delete',url:second.url,branch,expectedTarget:second.sha});
+});
+
+test('partial remote cleanup retains workspaces and records and is retryable',async()=>{
+ const projectId=await createProject('Cleanup multi','','owner',[{userId:'editor',role:'editor'}],{...emptyConfig,gitAuth:{mode:'token',sshPort:22,token:'fixture-only'},repos:[{name:'app',url:first.url,branch:'main'},{name:'other',url:second.url,branch:'main'}]});
+ const id=await release(projectId),req=await demand(id,projectId);
+ for(const source of [first,second])run({action:'create',url:source.url,branch:req.branch_name,sha:(await getDb().prepare('SELECT base_sha FROM requirement_repositories WHERE requirement_id=? AND url=?').get(req.id,source.url)).base_sha});
+ const before=removed.length;deleteFailure=second.url;
+ try{await assert.rejects(()=>service.deleteRequirement(req.id,'owner',{deleteRemoteBranches:true}),/工作区保留/);}finally{deleteFailure='';}
+ assert.equal(removed.length,before);assert.ok(await getDb().prepare('SELECT 1 FROM requirements WHERE id=?').get(req.id));
+ assert.equal(run({action:'inspect',url:first.url,branch:req.branch_name}).sha,'');assert.ok(run({action:'inspect',url:second.url,branch:req.branch_name}).sha);
+ await service.deleteRequirement(req.id,'owner',{deleteRemoteBranches:true});assert.ok(removed.includes(req.id));assert.equal(run({action:'inspect',url:second.url,branch:req.branch_name}).sha,'');
 });

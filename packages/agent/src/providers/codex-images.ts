@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 
 // Codex's JSON exec protocol currently omits native imagegen results. Its
 // thread rollout retains the completed event and the actual image bytes.
-export function persistCodexImages(projectRoot:string,threadId:string|null,runId:string,home=process.env.CODEX_HOME||path.join(os.homedir(),'.codex')):string[]{
+export function persistCodexImages(projectRoot:string,threadId:string|null,runId:string,home=process.env.CODEX_HOME||path.join(os.homedir(),'.codex'),since?:number):string[]{
  if(!threadId||!/^[a-zA-Z0-9_-]+$/.test(threadId)||!/^[a-zA-Z0-9_-]+$/.test(runId))return [];
  const sessions=path.join(home,'sessions');
  function locate(dir:string,depth=0):string|undefined{
@@ -22,6 +22,7 @@ export function persistCodexImages(projectRoot:string,threadId:string|null,runId
  const images=new Map<string,Buffer>();
  for(const line of fs.readFileSync(rollout,'utf8').split('\n')){
   let record;try{record=JSON.parse(line);}catch{continue;}
+  if(since!==undefined&&(!record.timestamp||Date.parse(record.timestamp)<since))continue;
   const event=record.payload;
   if(record.type!=='event_msg'||event?.type!=='image_generation_end'||event.status!=='completed')continue;
   if(typeof event.result!=='string'||!event.result||event.result.length>28*1024*1024)throw Error('图片已生成，但图片数据缺失或超过保存限制');

@@ -16,3 +16,16 @@ test('native Codex image output is persisted in the requirement workspace with d
   assert.throws(()=>persistCodexImages(workspace,'thread-id','run-id',home),/目录无效/);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('resumed Codex threads do not redeliver images from earlier turns',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'prism-image-turns-')),workspace=path.join(root,'workspace'),home=path.join(root,'auth'),sessions=path.join(home,'sessions');
+ fs.mkdirSync(workspace);fs.mkdirSync(sessions,{recursive:true});
+ const result='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=';
+ const rollout=path.join(sessions,'rollout-thread-id.jsonl');
+ try{
+  fs.writeFileSync(rollout,JSON.stringify({timestamp:'2026-12-01T00:00:00Z',type:'event_msg',payload:{type:'image_generation_end',status:'completed',result}}));
+  assert.deepEqual(persistCodexImages(workspace,'thread-id','second-run',home,Date.parse('2026-12-02T00:00:00Z')),[]);
+  fs.appendFileSync(rollout,'\n'+JSON.stringify({timestamp:'2026-12-02T00:00:01Z',type:'event_msg',payload:{type:'image_generation_end',status:'completed',result}}));
+  assert.equal(persistCodexImages(workspace,'thread-id','second-run',home,Date.parse('2026-12-02T00:00:00Z')).length,1);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
