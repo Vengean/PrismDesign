@@ -1,0 +1,327 @@
+<title>Prism 双 Agent 协作架构</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Prism 系统分析师与全栈开发工程师双 Agent 目标架构图。展示群聊、会议纪要和在线文档如何形成确认后的系统方案，再进入开发测试、PACE 预览、Chrome 验证和 Merge Request 审查闭环。绿色代表现有 Prism 能力，蓝色虚线代表待新增集成。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+  /* Cool architectural drawing: three workflow lanes over one shared runtime. */
+  :root {
+    --bg: #f3f6f7;
+    --panel: #ffffff;
+    --panel-subtle: #eaf0f1;
+    --ink: #17282d;
+    --muted: #607278;
+    --line: #c7d3d6;
+    --existing: #16785f;
+    --existing-soft: #e8f4ef;
+    --planned: #316dc4;
+    --planned-soft: #ebf1fb;
+    --human: #9a5b12;
+    --human-soft: #fbf1df;
+    --font-display: "Space Grotesk", "Noto Sans SC", sans-serif;
+    --font-body: "Noto Sans SC", "PingFang SC", sans-serif;
+    --font-mono: "IBM Plex Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111a1d;
+      --panel: #182427;
+      --panel-subtle: #202f33;
+      --ink: #e7efef;
+      --muted: #a0b1b5;
+      --line: #3c5055;
+      --existing: #65c4a5;
+      --existing-soft: #19382f;
+      --planned: #87b4f4;
+      --planned-soft: #1d3049;
+      --human: #e3ad68;
+      --human-soft: #3a2d1c;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111a1d;
+    --panel: #182427;
+    --panel-subtle: #202f33;
+    --ink: #e7efef;
+    --muted: #a0b1b5;
+    --line: #3c5055;
+    --existing: #65c4a5;
+    --existing-soft: #19382f;
+    --planned: #87b4f4;
+    --planned-soft: #1d3049;
+    --human: #e3ad68;
+    --human-soft: #3a2d1c;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 36px;
+  }
+  .page { max-width: 1500px; margin: 0 auto; }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: .12em;
+    color: var(--planned);
+    text-transform: uppercase;
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-size: clamp(28px, 4vw, 46px);
+    line-height: 1.16;
+    letter-spacing: -.035em;
+    margin: 10px 0 12px;
+    text-wrap: balance;
+  }
+  .lede { max-width: 850px; color: var(--muted); font-size: 16px; line-height: 1.8; margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 24px; font-size: 13px; color: var(--muted); }
+  .legend-item { display: inline-flex; align-items: center; gap: 8px; }
+  .legend-line { width: 28px; height: 0; border-top: 2px solid var(--existing); }
+  .legend-line.planned { border-color: var(--planned); border-top-style: dashed; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--human); }
+  figure {
+    margin: 28px 0 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .diagram-scroll { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 1120px; height: auto; }
+  svg text { font-family: var(--font-body); fill: var(--ink); }
+  svg .mono { font-family: var(--font-mono); letter-spacing: .06em; }
+  svg .stage { fill: var(--panel-subtle); stroke: var(--line); }
+  svg .stage-title { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
+  svg .stage-note { font-size: 12px; fill: var(--muted); }
+  svg .node { stroke-width: 1.6; rx: 9; }
+  svg .existing { fill: var(--existing-soft); stroke: var(--existing); }
+  svg .planned { fill: var(--planned-soft); stroke: var(--planned); stroke-dasharray: 7 5; }
+  svg .human { fill: var(--human-soft); stroke: var(--human); }
+  svg .agent { stroke-width: 2.2; }
+  svg .title { font-size: 16px; font-weight: 700; }
+  svg .body { font-size: 13px; }
+  svg .small { font-size: 12px; fill: var(--muted); }
+  svg .label { font-size: 12px; font-weight: 500; }
+  svg .label-planned { fill: var(--planned); }
+  svg .label-existing { fill: var(--existing); }
+  svg .label-human { fill: var(--human); }
+  svg .flow, svg .flow-existing, svg .flow-human, svg .join { fill: none; stroke-width: 1.8; }
+  svg .flow { stroke: var(--planned); marker-end: url(#arrow-planned); }
+  svg .flow-existing { stroke: var(--existing); marker-end: url(#arrow-existing); }
+  svg .flow-human { stroke: var(--human); marker-end: url(#arrow-human); }
+  svg .join { stroke: var(--planned); }
+  svg .arrow-planned { fill: var(--planned); }
+  svg .arrow-existing { fill: var(--existing); }
+  svg .arrow-human { fill: var(--human); }
+  svg .divider { stroke: var(--line); stroke-width: 1; }
+  figcaption { border-top: 1px solid var(--line); padding: 16px 22px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .loops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; }
+  .loop { border-top: 3px solid var(--planned); padding-top: 16px; min-width: 0; }
+  .loop:nth-child(2) { border-color: var(--existing); }
+  .loop:nth-child(3) { border-color: var(--human); }
+  .loop h2 { font-family: var(--font-display); font-size: 18px; margin: 0 0 8px; }
+  .loop p { color: var(--muted); line-height: 1.75; font-size: 14px; margin: 0; }
+  .scope { margin-top: 28px; padding: 18px 0 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.75; }
+  .scope strong { color: var(--ink); }
+  @media (max-width: 760px) {
+    body { padding-block: 24px; }
+    .loops { grid-template-columns: 1fr; }
+    svg { min-width: 1080px; }
+    figcaption { padding: 14px 16px; }
+  }
+</style>
+
+<main class="page">
+  <header>
+    <div class="eyebrow">Target architecture · discussion draft</div>
+    <h1>Prism 双 Agent 研发协作架构</h1>
+    <p class="lede">系统分析师把多源资料转化为经过角色确认的系统方案；全栈开发工程师把定稿方案转化为经过开发自测、真实预览验证和 Code Review 的代码。</p>
+    <div class="legend" aria-label="图例">
+      <span class="legend-item"><span class="legend-line"></span>Prism 已有能力</span>
+      <span class="legend-item"><span class="legend-line planned"></span>目标新增 / 外部接入</span>
+      <span class="legend-item"><span class="legend-dot"></span>人工确认或审查</span>
+    </div>
+  </header>
+
+  <figure>
+    <div class="diagram-scroll">
+      <svg viewBox="0 0 1500 1100" role="img" aria-label="系统分析师从群聊、在线文档、源码和项目文档形成系统方案，经相关角色确认后归档并流转给全栈工程师。全栈工程师完成开发测试，通过 PACE 部署预览和 Chrome 插件验证，持续接收反馈，最后按代码域提交 MR 给前端或后端 Reviewer，审查通过后合入发布。两个 Agent 共用 Prism 的会话、项目资源、执行环境和交付验证底座。">
+        <defs>
+          <marker id="arrow-planned" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-planned" d="M 0 0 L 10 5 L 0 10 z"/></marker>
+          <marker id="arrow-existing" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-existing" d="M 0 0 L 10 5 L 0 10 z"/></marker>
+          <marker id="arrow-human" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-human" d="M 0 0 L 10 5 L 0 10 z"/></marker>
+        </defs>
+
+        <!-- Three workflow lanes -->
+        <rect class="stage" x="30" y="20" width="450" height="800" rx="12"/>
+        <rect class="stage" x="550" y="20" width="500" height="800" rx="12"/>
+        <rect class="stage" x="1130" y="20" width="330" height="800" rx="12"/>
+        <text class="stage-title" x="55" y="51">01 · 分析与方案确认</text>
+        <text class="stage-title" x="575" y="51">02 · 开发与验证</text>
+        <text class="stage-title" x="1155" y="51">03 · 审查与合入</text>
+
+        <!-- Analyst inputs -->
+        <rect class="node planned" x="60" y="78" width="180" height="78"/>
+        <text class="title" x="150" y="108" text-anchor="middle">办公通讯</text>
+        <text class="small" x="150" y="132" text-anchor="middle">企业微信 / 飞书群</text>
+        <rect class="node planned" x="260" y="78" width="190" height="78"/>
+        <text class="title" x="355" y="108" text-anchor="middle">在线资料</text>
+        <text class="small" x="355" y="132" text-anchor="middle">会议纪要 / 在线文档</text>
+        <rect class="node existing" x="60" y="182" width="390" height="66"/>
+        <text class="title" x="255" y="209" text-anchor="middle">源代码与项目文档</text>
+        <text class="small" x="255" y="231" text-anchor="middle">理解现状、约束与已有设计</text>
+
+        <path class="flow" d="M150 156 V165 Q150 172 158 172 H245 V270"/>
+        <path class="flow" d="M355 156 V165 Q355 172 347 172 H265 V270"/>
+        <path class="flow-existing" d="M255 248 V270"/>
+
+        <!-- System analyst -->
+        <rect class="node planned agent" x="60" y="270" width="390" height="158"/>
+        <text class="title" x="82" y="301">系统分析师 Agent</text>
+        <text class="body" x="82" y="329">读取源码、项目文档、群聊与会议纪要</text>
+        <text class="body" x="82" y="355">Skills：ER 图 · 业务流程图 · 时序图</text>
+        <text class="body" x="82" y="379">需求文档 · API 文档 · 系统设计方案</text>
+        <text class="small" x="82" y="407">输出：可供评审的方案草案，而非直接开发</text>
+
+        <!-- Design confirmation -->
+        <path class="flow" d="M255 428 V468"/>
+        <text class="label label-planned" x="270" y="453">提交评审</text>
+        <rect class="node human" x="60" y="468" width="390" height="94"/>
+        <text class="title" x="82" y="499">方案评审与角色确认</text>
+        <text class="body" x="82" y="526">群里 @ 产品、业务、设计及相关技术角色</text>
+        <text class="small" x="82" y="548">全部必需角色确认后，方案才可定稿</text>
+        <path class="flow-human" d="M60 510 H46 V345 H60"/>
+        <text class="label label-human" x="38" y="440" text-anchor="middle" transform="rotate(-90 38 440)">反馈修订</text>
+
+        <!-- Final design package -->
+        <path class="flow-human" d="M255 562 V620"/>
+        <text class="label label-human" x="270" y="595">确认通过 · 固化版本</text>
+        <rect class="node existing" x="60" y="620" width="390" height="80"/>
+        <text class="title" x="82" y="651">项目文档库 · 定稿方案</text>
+        <text class="small" x="82" y="678">设计文档、图、API、验收口径与确认记录</text>
+        <text class="label label-planned" x="60" y="735">定稿后向开发流转，未确认方案不进入开发</text>
+
+        <!-- Design handoff -->
+        <path class="flow" d="M450 660 H510 V345 H580"/>
+        <text class="label label-planned" x="500" y="510" text-anchor="middle" transform="rotate(-90 500 510)">定稿方案包 · 文档 + 确认记录</text>
+
+        <!-- Full-stack collaboration -->
+        <rect class="node planned" x="580" y="78" width="440" height="82"/>
+        <text class="title" x="800" y="108" text-anchor="middle">办公群 ↔ Prism 需求会话</text>
+        <text class="small" x="800" y="135" text-anchor="middle">产品、设计与开发持续提问、反馈和调整</text>
+        <path class="flow" d="M800 160 V270"/>
+        <text class="label label-planned" x="815" y="215">持续交互</text>
+
+        <!-- Full-stack engineer -->
+        <rect class="node planned agent" x="580" y="270" width="440" height="158"/>
+        <text class="title" x="602" y="301">全栈开发工程师 Agent</text>
+        <text class="body" x="602" y="330">输入：定稿方案、相关源码与项目上下文</text>
+        <text class="body" x="602" y="356">完成前后端开发、自动化测试与失败修复</text>
+        <text class="body" x="602" y="382">触发构建部署，使用真实预览继续验证</text>
+        <text class="small" x="602" y="408">输出：代码、测试证据、预览地址与 MR</text>
+
+        <!-- Development loop -->
+        <path class="flow-existing" d="M800 428 V468"/>
+        <rect class="node existing" x="580" y="468" width="440" height="94"/>
+        <text class="title" x="800" y="500" text-anchor="middle">需求工作区 · 开发测试闭环</text>
+        <text class="body" x="800" y="528" text-anchor="middle">源码修改 → 自动测试 → 定位问题 → 修复复测</text>
+        <text class="small" x="800" y="550" text-anchor="middle">沿用独立源码卷、项目环境和单写执行约束</text>
+
+        <!-- PACE -->
+        <path class="flow" d="M800 562 V620"/>
+        <text class="label label-planned" x="815" y="595">构建部署</text>
+        <rect class="node planned" x="580" y="620" width="440" height="70"/>
+        <text class="title" x="800" y="649" text-anchor="middle">PACE · CI 构建与部署</text>
+        <text class="small" x="800" y="674" text-anchor="middle">生成可访问的需求预览环境</text>
+
+        <!-- Preview and Chrome -->
+        <path class="flow-existing" d="M800 690 V714 H682 V740"/>
+        <path class="flow-existing" d="M800 714 H918 V740"/>
+        <rect class="node existing" x="580" y="740" width="205" height="66"/>
+        <text class="title" x="682" y="768" text-anchor="middle">预览地址</text>
+        <text class="small" x="682" y="791" text-anchor="middle">Prism Preview Gateway</text>
+        <rect class="node existing" x="815" y="740" width="205" height="66"/>
+        <text class="title" x="918" y="768" text-anchor="middle">Chrome 插件测试</text>
+        <text class="small" x="918" y="791" text-anchor="middle">真实页面 · 截图 · 验证证据</text>
+
+        <!-- Converged feedback loop -->
+        <path class="join" d="M1020 773 H1070 V390"/>
+        <path class="flow" d="M1070 390 H1020"/>
+        <text class="label label-planned" x="1058" y="590" text-anchor="middle" transform="rotate(-90 1058 590)">测试结果 · 群聊反馈 · Review 意见</text>
+
+        <!-- MR and review -->
+        <path class="flow" d="M1020 320 H1160"/>
+        <text class="label label-planned" x="1090" y="301" text-anchor="middle">代码 + 测试证据</text>
+        <rect class="node planned" x="1160" y="270" width="270" height="96"/>
+        <text class="title" x="1295" y="301" text-anchor="middle">Merge Request</text>
+        <text class="body" x="1295" y="329" text-anchor="middle">按代码域自动路由 Reviewer</text>
+        <text class="small" x="1295" y="351" text-anchor="middle">前端 MR / 后端 MR</text>
+
+        <path class="flow-human" d="M1295 366 V448"/>
+        <rect class="node human" x="1160" y="448" width="270" height="104"/>
+        <text class="title" x="1295" y="480" text-anchor="middle">人工 Code Review</text>
+        <text class="body" x="1295" y="508" text-anchor="middle">前端开发审查前端代码</text>
+        <text class="body" x="1295" y="533" text-anchor="middle">后端开发审查后端代码</text>
+        <path class="join" d="M1160 500 H1070"/>
+
+        <path class="flow-human" d="M1295 552 V620"/>
+        <text class="label label-human" x="1310" y="590">审查通过</text>
+        <rect class="node existing" x="1160" y="620" width="270" height="80"/>
+        <text class="title" x="1295" y="651" text-anchor="middle">合入发布</text>
+        <text class="small" x="1295" y="678" text-anchor="middle">Prism Release / 目标分支</text>
+
+        <!-- Shared Prism runtime -->
+        <rect class="node existing" x="30" y="866" width="1430" height="204"/>
+        <text class="stage-title" x="58" y="901">Prism 共享运行底座</text>
+        <text class="stage-note" x="300" y="901">复用项目资源与交付能力；Agent 的角色权限、会话、执行记录和审计相互区分</text>
+        <line class="divider" x1="58" y1="920" x2="1432" y2="920"/>
+
+        <text class="title" x="60" y="953">协同上下文</text>
+        <text class="body" x="60" y="981">需求会话 · 消息历史 · 附件</text>
+        <text class="body" x="60" y="1007">@提醒 · 待确认问题 · 事件记录</text>
+        <text class="small" x="60" y="1041">多人共享同一会话与任务状态</text>
+
+        <line class="divider" x1="390" y1="944" x2="390" y2="1048"/>
+        <text class="title" x="420" y="953">项目资源</text>
+        <text class="body" x="420" y="981">.global 文档 / Skill / MCP</text>
+        <text class="body" x="420" y="1007">登录态 · Git / 模型凭证引用</text>
+        <text class="small" x="420" y="1041">跨需求共享，按项目隔离</text>
+
+        <line class="divider" x1="750" y1="944" x2="750" y2="1048"/>
+        <text class="title" x="780" y="953">需求执行环境</text>
+        <text class="body" x="780" y="981">独立源码卷 · Agent Provider</text>
+        <text class="body" x="780" y="1007">工具权限 · 容器隔离 · 单写锁</text>
+        <text class="small" x="780" y="1041">保存代码、依赖与运行现场</text>
+
+        <line class="divider" x1="1110" y1="944" x2="1110" y2="1048"/>
+        <text class="title" x="1140" y="953">交付与验证</text>
+        <text class="body" x="1140" y="981">预览网关 · Chrome 插件</text>
+        <text class="body" x="1140" y="1007">Git 操作 · Release · 测试证据</text>
+        <text class="small" x="1140" y="1041">连接开发结果与人工验收</text>
+      </svg>
+    </div>
+    <figcaption>两个 Agent 之间以“定稿方案包”为正式交接边界；全栈工程师内部完成开发、自测和修复，外部反馈统一回到该闭环，最终通过 MR 将代码与验证证据交给对应Reviewer。</figcaption>
+  </figure>
+
+  <section class="loops" aria-label="三个协作闭环">
+    <article class="loop">
+      <h2>方案闭环</h2>
+      <p>群聊与会议纪要 → 设计草案 → @相关角色确认 → 根据反馈修订 → 定稿并归档项目文档库。</p>
+    </article>
+    <article class="loop">
+      <h2>交付闭环</h2>
+      <p>定稿方案 → 开发与自测 → PACE 构建部署 → 预览与 Chrome 验证 → 产品、设计继续反馈调整。</p>
+    </article>
+    <article class="loop">
+      <h2>审查闭环</h2>
+      <p>代码与测试证据 → 创建 MR → 前端或后端 Reviewer 审查 → 全栈工程师修复 → 通过后合入。</p>
+    </article>
+  </section>
+
+  <aside class="scope"><strong>范围说明：</strong>这是目标架构，不表示所有连接均已实现。办公通讯、在线文档、PACE、MR 路由、方案定稿流转和双 Agent 角色编排属于待新增能力；绿色节点表示可直接复用的 Prism 基础能力。</aside>
+</main>

@@ -1,0 +1,349 @@
+<title>Prism 系统集成架构</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Prism 平台系统集成架构图，展示 Prism 控制面、Agent 包装运行时与群聊、在线文档、Git 仓库、Merge Request、PACE CI、模型服务、预览环境和 Chrome 插件之间的关系。标注消息、文档、源码、构建、部署、测试证据和事件回流的接口边界。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+  /* System map: external providers at the edges, adapters on the boundary, control and runtime inside. */
+  :root {
+    --bg: #f3f6f7;
+    --panel: #ffffff;
+    --panel-subtle: #eaf0f1;
+    --ink: #17282d;
+    --muted: #607278;
+    --line: #c7d3d6;
+    --existing: #16785f;
+    --existing-soft: #e8f4ef;
+    --planned: #316dc4;
+    --planned-soft: #ebf1fb;
+    --human: #9a5b12;
+    --human-soft: #fbf1df;
+    --font-display: "Space Grotesk", "Noto Sans SC", sans-serif;
+    --font-body: "Noto Sans SC", "PingFang SC", sans-serif;
+    --font-mono: "IBM Plex Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111a1d; --panel: #182427; --panel-subtle: #202f33;
+      --ink: #e7efef; --muted: #a0b1b5; --line: #3c5055;
+      --existing: #65c4a5; --existing-soft: #19382f;
+      --planned: #87b4f4; --planned-soft: #1d3049;
+      --human: #e3ad68; --human-soft: #3a2d1c; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111a1d; --panel: #182427; --panel-subtle: #202f33;
+    --ink: #e7efef; --muted: #a0b1b5; --line: #3c5055;
+    --existing: #65c4a5; --existing-soft: #19382f;
+    --planned: #87b4f4; --planned-soft: #1d3049;
+    --human: #e3ad68; --human-soft: #3a2d1c; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--font-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 36px;
+  }
+  .page { max-width: 1560px; margin: 0 auto; }
+  .eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; color: var(--planned); }
+  h1 { font-family: var(--font-display); font-size: clamp(28px, 4vw, 46px); line-height: 1.16; letter-spacing: -.035em; margin: 10px 0 12px; }
+  .lede { max-width: 920px; color: var(--muted); font-size: 16px; line-height: 1.8; margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 24px; font-size: 13px; color: var(--muted); }
+  .legend-item { display: inline-flex; align-items: center; gap: 8px; }
+  .legend-line { width: 28px; border-top: 2px solid var(--existing); }
+  .legend-line.planned { border-color: var(--planned); border-top-style: dashed; }
+  .legend-line.external { border-color: var(--human); }
+  figure { margin: 28px 0 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .diagram-scroll { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 1180px; height: auto; }
+  svg text { font-family: var(--font-body); fill: var(--ink); }
+  svg .platform { fill: var(--panel-subtle); stroke: var(--line); stroke-width: 1.5; }
+  svg .column { fill: var(--panel); stroke: var(--line); stroke-width: 1; }
+  svg .node { stroke-width: 1.6; rx: 8; }
+  svg .existing { fill: var(--existing-soft); stroke: var(--existing); }
+  svg .planned { fill: var(--planned-soft); stroke: var(--planned); stroke-dasharray: 7 5; }
+  svg .external { fill: var(--human-soft); stroke: var(--human); }
+  svg .runtime { stroke-width: 2.2; }
+  svg .section-title { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
+  svg .platform-title { font-family: var(--font-display); font-size: 21px; font-weight: 700; }
+  svg .title { font-size: 15px; font-weight: 700; }
+  svg .body { font-size: 12.5px; }
+  svg .small { font-size: 11.5px; fill: var(--muted); }
+  svg .label { font-size: 11.5px; font-weight: 500; }
+  svg .label-planned { fill: var(--planned); }
+  svg .label-existing { fill: var(--existing); }
+  svg .label-external { fill: var(--human); }
+  svg .flow, svg .flow-existing, svg .flow-external, svg .join { fill: none; stroke-width: 1.7; }
+  svg .flow { stroke: var(--planned); marker-end: url(#arrow-planned); }
+  svg .flow-existing { stroke: var(--existing); marker-end: url(#arrow-existing); }
+  svg .flow-external { stroke: var(--human); marker-end: url(#arrow-external); }
+  svg .join { stroke: var(--line); }
+  svg .arrow-planned { fill: var(--planned); }
+  svg .arrow-existing { fill: var(--existing); }
+  svg .arrow-external { fill: var(--human); }
+  svg .divider { stroke: var(--line); stroke-width: 1; }
+  figcaption { border-top: 1px solid var(--line); padding: 16px 22px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .contracts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-top: 26px; }
+  .contract { border-top: 3px solid var(--planned); padding-top: 14px; min-width: 0; }
+  .contract:nth-child(3) { border-color: var(--existing); }
+  .contract:nth-child(4) { border-color: var(--human); }
+  .contract h2 { font-family: var(--font-display); font-size: 16px; margin: 0 0 7px; }
+  .contract p { color: var(--muted); line-height: 1.7; font-size: 13px; margin: 0; }
+  .scope { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.75; }
+  .scope strong { color: var(--ink); }
+  @media (max-width: 850px) {
+    body { padding-block: 24px; }
+    .contracts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    svg { min-width: 1120px; }
+  }
+  @media (max-width: 480px) { .contracts { grid-template-columns: 1fr; } }
+</style>
+
+<main class="page">
+  <header>
+    <div class="eyebrow">System integration · component view</div>
+    <h1>Prism 系统集成架构</h1>
+    <p class="lede">Prism 位于协作人员、Agent 和外部研发系统之间：控制面管理项目、会话与任务，Agent 包装层注入角色、知识、Skill 和权限，适配器统一连接群聊、文档、Git、PACE 与浏览器。</p>
+    <div class="legend" aria-label="图例">
+      <span class="legend-item"><span class="legend-line"></span>Prism 已有能力</span>
+      <span class="legend-item"><span class="legend-line planned"></span>目标新增 / 适配能力</span>
+      <span class="legend-item"><span class="legend-line external"></span>外部系统及其连接</span>
+    </div>
+  </header>
+
+  <figure>
+    <div class="diagram-scroll">
+      <svg viewBox="0 0 1600 1190" role="img" aria-label="Prism 系统集成架构。外部群聊和在线文档通过各自连接器进入 Prism 控制面；Git 通过 Git 与 MR 适配器连接源码工作区和发布流程；PACE 通过构建适配器接收提交并回传流水线状态，同时部署外部预览环境；Agent 包装运行时连接模型服务、需求工作区和 Chrome 测试桥。Prism 内部由控制面、集成适配器、Agent 运行时和共享资源组成。">
+        <defs>
+          <marker id="arrow-planned" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-planned" d="M 0 0 L 10 5 L 0 10 z"/></marker>
+          <marker id="arrow-existing" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-existing" d="M 0 0 L 10 5 L 0 10 z"/></marker>
+          <marker id="arrow-external" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-external" d="M 0 0 L 10 5 L 0 10 z"/></marker>
+        </defs>
+
+        <!-- External systems -->
+        <text class="section-title" x="30" y="42">外部协作与研发系统</text>
+        <rect class="node external" x="30" y="100" width="235" height="98"/>
+        <text class="title" x="147" y="132" text-anchor="middle">企业微信 / 飞书</text>
+        <text class="body" x="147" y="159" text-anchor="middle">群消息 · @ · 会议纪要</text>
+        <text class="small" x="147" y="181" text-anchor="middle">产品、设计、技术角色</text>
+
+        <rect class="node external" x="30" y="248" width="235" height="98"/>
+        <text class="title" x="147" y="280" text-anchor="middle">外部在线文档</text>
+        <text class="body" x="147" y="307" text-anchor="middle">腾讯文档 / 飞书文档</text>
+        <text class="small" x="147" y="329" text-anchor="middle">资料读取 · 定稿文档回写</text>
+
+        <rect class="node external" x="30" y="396" width="235" height="108"/>
+        <text class="title" x="147" y="428" text-anchor="middle">Git 仓库与 MR</text>
+        <text class="body" x="147" y="455" text-anchor="middle">GitLab / GitHub / 内部 Git</text>
+        <text class="small" x="147" y="478" text-anchor="middle">分支 · Commit · Review · Webhook</text>
+
+        <rect class="node external" x="30" y="554" width="235" height="98"/>
+        <text class="title" x="147" y="586" text-anchor="middle">PACE CI / CD</text>
+        <text class="body" x="147" y="613" text-anchor="middle">流水线 · 构建 · 部署</text>
+        <text class="small" x="147" y="635" text-anchor="middle">状态、日志与预览地址回流</text>
+
+        <rect class="node external" x="1335" y="100" width="235" height="98"/>
+        <text class="title" x="1452" y="132" text-anchor="middle">模型服务</text>
+        <text class="body" x="1452" y="159" text-anchor="middle">Claude / Codex / GLM</text>
+        <text class="small" x="1452" y="181" text-anchor="middle">API Key / 订阅登录</text>
+
+        <rect class="node external" x="1335" y="396" width="235" height="108"/>
+        <text class="title" x="1452" y="428" text-anchor="middle">需求预览环境</text>
+        <text class="body" x="1452" y="455" text-anchor="middle">由 PACE 构建并部署</text>
+        <text class="small" x="1452" y="478" text-anchor="middle">HTTP 服务 · 预览 URL</text>
+
+        <rect class="node external" x="1335" y="554" width="235" height="108"/>
+        <text class="title" x="1452" y="586" text-anchor="middle">Chrome 与业务页面</text>
+        <text class="body" x="1452" y="613" text-anchor="middle">Chrome 插件 · 当前标签页</text>
+        <text class="small" x="1452" y="636" text-anchor="middle">页面操作 · 截图 · 测试证据</text>
+
+        <!-- Prism platform boundary -->
+        <rect class="platform" x="295" y="60" width="1010" height="1010" rx="14"/>
+        <text class="platform-title" x="325" y="99">Prism 平台</text>
+        <text class="small" x="485" y="99">控制面 + Agent 包装运行时 + 集成适配器</text>
+
+        <rect class="column" x="320" y="122" width="280" height="568" rx="10"/>
+        <text class="section-title" x="340" y="151">集成适配层</text>
+
+        <rect class="node planned" x="340" y="169" width="240" height="76"/>
+        <text class="title" x="460" y="198" text-anchor="middle">Chat Connector</text>
+        <text class="small" x="460" y="224" text-anchor="middle">消息同步 · @机器人 · 事件回调</text>
+
+        <rect class="node planned" x="340" y="262" width="240" height="76"/>
+        <text class="title" x="460" y="291" text-anchor="middle">Docs Connector</text>
+        <text class="small" x="460" y="317" text-anchor="middle">文档读取 · 权限映射 · 版本回写</text>
+
+        <rect class="node planned" x="340" y="355" width="240" height="86"/>
+        <text class="title" x="460" y="384" text-anchor="middle">Git / MR Adapter</text>
+        <text class="small" x="460" y="410" text-anchor="middle">仓库操作 · MR 创建 · Review 事件</text>
+        <text class="small" x="460" y="429" text-anchor="middle">复用现有 Git 与 Release 能力</text>
+
+        <rect class="node planned" x="340" y="458" width="240" height="86"/>
+        <text class="title" x="460" y="487" text-anchor="middle">PACE Adapter</text>
+        <text class="small" x="460" y="513" text-anchor="middle">按 Commit 触发 · 查询 / Webhook</text>
+        <text class="small" x="460" y="532" text-anchor="middle">回传状态、日志、预览 URL</text>
+
+        <rect class="node existing" x="340" y="561" width="240" height="104"/>
+        <text class="title" x="460" y="590" text-anchor="middle">统一安全边界</text>
+        <text class="small" x="460" y="616" text-anchor="middle">凭证引用 · 项目授权 · 请求审计</text>
+        <text class="small" x="460" y="638" text-anchor="middle">外部 Token 不直接进入 Agent 上下文</text>
+
+        <!-- External to adapters -->
+        <path class="flow-external" d="M265 149 H340"/>
+        <path class="flow-external" d="M340 181 H265"/>
+        <text class="label label-external" x="302" y="132" text-anchor="middle">消息 / @</text>
+        <path class="flow-external" d="M265 297 H340"/>
+        <path class="flow-external" d="M340 321 H265"/>
+        <text class="label label-external" x="302" y="280" text-anchor="middle">文档 API</text>
+        <path class="flow-existing" d="M265 450 H340"/>
+        <path class="flow" d="M340 407 H265"/>
+        <text class="label label-external" x="302" y="389" text-anchor="middle">Git / MR / Webhook</text>
+        <path class="flow" d="M265 603 H340"/>
+        <path class="flow" d="M340 491 H265"/>
+        <text class="label label-external" x="302" y="578" text-anchor="middle">触发 / 状态</text>
+
+        <!-- Control plane -->
+        <rect class="column" x="630" y="122" width="340" height="568" rx="10"/>
+        <text class="section-title" x="650" y="151">Prism 控制面</text>
+
+        <rect class="node existing" x="650" y="169" width="300" height="88"/>
+        <text class="title" x="800" y="199" text-anchor="middle">项目 / 需求 / 发布</text>
+        <text class="small" x="800" y="225" text-anchor="middle">Web API · RBAC · 项目配置 · Release</text>
+        <text class="small" x="800" y="245" text-anchor="middle">管理源码基线、需求归属与权限</text>
+
+        <rect class="node existing" x="650" y="274" width="300" height="88"/>
+        <text class="title" x="800" y="304" text-anchor="middle">会话与协作</text>
+        <text class="small" x="800" y="330" text-anchor="middle">持久消息 · @ · 未读游标 · 实时事件</text>
+        <text class="small" x="800" y="350" text-anchor="middle">需求会话是 Agent 的内部协作入口</text>
+
+        <rect class="node planned" x="650" y="379" width="300" height="116"/>
+        <text class="title" x="800" y="409" text-anchor="middle">Agent 编排与方案流转</text>
+        <text class="small" x="800" y="435" text-anchor="middle">角色配置 · Run 调度 · 权限解析</text>
+        <text class="small" x="800" y="457" text-anchor="middle">方案确认状态 · 定稿方案包交接</text>
+        <text class="small" x="800" y="479" text-anchor="middle">测试、反馈与 MR 状态驱动后续任务</text>
+
+        <rect class="node planned" x="650" y="512" width="300" height="70"/>
+        <text class="title" x="800" y="541" text-anchor="middle">方案与交付物管理</text>
+        <text class="small" x="800" y="566" text-anchor="middle">定稿版本 · 确认记录 · 测试证据 · MR 关联</text>
+
+        <rect class="node existing" x="650" y="599" width="300" height="66"/>
+        <text class="title" x="800" y="627" text-anchor="middle">任务、事件与审计记录</text>
+        <text class="small" x="800" y="650" text-anchor="middle">Message · Run · Event · Artifact · Audit</text>
+
+        <!-- Adapter to control relationships -->
+        <path class="flow" d="M580 207 H610 V318 H650"/>
+        <text class="label label-planned" x="596" y="254" text-anchor="middle">群消息</text>
+        <path class="flow" d="M580 300 H650"/>
+        <path class="flow" d="M580 547 H615 V547 H650"/>
+        <path class="flow-existing" d="M580 398 H625 V213 H650"/>
+        <path class="flow" d="M580 501 H620 V437 H650"/>
+        <text class="label label-planned" x="614" y="474" text-anchor="middle" transform="rotate(-90 614 474)">外部事件</text>
+
+        <!-- Agent runtime -->
+        <rect class="column" x="1000" y="122" width="280" height="568" rx="10"/>
+        <text class="section-title" x="1020" y="151">Agent 包装运行时</text>
+
+        <rect class="node planned runtime" x="1020" y="169" width="240" height="150"/>
+        <text class="title" x="1140" y="199" text-anchor="middle">Agent Runtime</text>
+        <text class="small" x="1140" y="225" text-anchor="middle">系统分析师 / 全栈工程师角色</text>
+        <text class="small" x="1140" y="247" text-anchor="middle">Prompt + Skills + 知识 + 工具权限</text>
+        <text class="small" x="1140" y="269" text-anchor="middle">Provider Adapter · Session · Run</text>
+        <text class="small" x="1140" y="296" text-anchor="middle">基于现有 Claude / Codex / GLM Provider</text>
+
+        <rect class="node existing" x="1020" y="345" width="240" height="116"/>
+        <text class="title" x="1140" y="375" text-anchor="middle">需求工作区</text>
+        <text class="small" x="1140" y="401" text-anchor="middle">独立容器 · 源码卷 · 项目环境</text>
+        <text class="small" x="1140" y="423" text-anchor="middle">Read / Write / Bash / MCP</text>
+        <text class="small" x="1140" y="445" text-anchor="middle">源码修改 · 自动测试 · Git 操作</text>
+
+        <rect class="node existing" x="1020" y="487" width="240" height="108"/>
+        <text class="title" x="1140" y="517" text-anchor="middle">预览与浏览器测试桥</text>
+        <text class="small" x="1140" y="543" text-anchor="middle">Preview Gateway · Browser MCP</text>
+        <text class="small" x="1140" y="565" text-anchor="middle">Chrome 插件 · 当前标签页鉴权</text>
+        <text class="small" x="1140" y="585" text-anchor="middle">截图、日志与验证结果回流</text>
+
+        <rect class="node existing" x="1020" y="612" width="240" height="53"/>
+        <text class="title" x="1140" y="644" text-anchor="middle">Agent HTTP / WS Transport</text>
+
+        <!-- Control to runtime -->
+        <path class="flow" d="M950 437 H985 V244 H1020"/>
+        <text class="label label-planned" x="976" y="353" text-anchor="middle" transform="rotate(-90 976 353)">任务 + 定稿方案 + 权限</text>
+        <path class="flow-existing" d="M950 318 H985 V638 H1020"/>
+        <text class="label label-existing" x="994" y="586" text-anchor="middle" transform="rotate(-90 994 586)">消息 / 事件</text>
+        <path class="flow-existing" d="M1140 319 V345"/>
+        <path class="flow-existing" d="M1140 461 V487"/>
+
+        <!-- Runtime external connections -->
+        <path class="flow-existing" d="M1260 213 H1335"/>
+        <path class="flow-existing" d="M1335 181 H1260"/>
+        <text class="label label-existing" x="1298" y="158" text-anchor="middle">模型调用</text>
+        <path class="flow-existing" d="M1260 515 H1335"/>
+        <path class="flow-existing" d="M1335 476 H1260"/>
+        <text class="label label-existing" x="1298" y="493" text-anchor="middle">鉴权预览</text>
+        <path class="flow-existing" d="M1260 567 H1335"/>
+        <path class="flow-existing" d="M1335 626 H1260"/>
+        <text class="label label-existing" x="1298" y="650" text-anchor="middle">CDP / 证据</text>
+        <path class="flow-external" d="M1452 504 V554"/>
+
+        <!-- Git into workspace -->
+        <path class="flow-existing" d="M580 420 H610 V705 H1090 V461"/>
+        <text class="label label-existing" x="760" y="695" text-anchor="middle">Clone / Fetch / Branch / Commit / Push</text>
+
+        <!-- Shared resources -->
+        <rect class="node existing" x="320" y="728" width="960" height="196"/>
+        <text class="section-title" x="340" y="760">共享数据与执行资源</text>
+        <line class="divider" x1="340" y1="778" x2="1260" y2="778"/>
+        <text class="title" x="345" y="813">关系数据库</text>
+        <text class="small" x="345" y="840">项目、需求、会话、Run</text>
+        <text class="small" x="345" y="862">Release、MR 与流水线状态</text>
+        <line class="divider" x1="555" y1="800" x2="555" y2="896"/>
+        <text class="title" x="580" y="813">项目 .global</text>
+        <text class="small" x="580" y="840">项目文档 · Skills · MCP</text>
+        <text class="small" x="580" y="862">定稿方案索引与共享知识</text>
+        <line class="divider" x1="790" y1="800" x2="790" y2="896"/>
+        <text class="title" x="815" y="813">凭证与登录资源</text>
+        <text class="small" x="815" y="840">模型账号 · Git · 外部应用</text>
+        <text class="small" x="815" y="862">按项目 / 角色授权，不明文入库</text>
+        <line class="divider" x1="1030" y1="800" x2="1030" y2="896"/>
+        <text class="title" x="1055" y="813">工作区与交付物</text>
+        <text class="small" x="1055" y="840">源码卷 · 附件 · 测试截图</text>
+        <text class="small" x="1055" y="862">方案文档 · 构建与验证记录</text>
+
+        <path class="flow-existing" d="M800 665 V728"/>
+        <path class="flow-existing" d="M1140 665 V705 H1210 V728"/>
+
+        <!-- PACE deploys the preview outside Prism -->
+        <path class="flow-external" d="M147 652 V1120 H1452 V504"/>
+        <text class="label label-external" x="800" y="1108" text-anchor="middle">PACE 根据指定 Commit 构建镜像 / 产物，并部署需求预览环境；Prism 不替代 PACE 的构建执行职责</text>
+
+        <!-- Ownership notes -->
+        <text class="small" x="320" y="958">内部调用：控制面只向 Agent 下发经过授权的任务、上下文和短期能力；外部系统凭证由适配层持有。</text>
+        <text class="small" x="320" y="984">事件回流：群消息、Review 评论、PACE 状态和浏览器测试证据统一转成 Prism 事件，再驱动会话或后续 AgentRun。</text>
+        <text class="small" x="320" y="1010">数据归属：Git 保存代码与 MR，外部文档保存协作原文，PACE 保存流水线执行；Prism 保存关联、任务状态、定稿索引和审计。</text>
+        <text class="small" x="320" y="1043">蓝色边界表示目标新增组件；绿色边界表示现有组件或可复用基础。外部系统统一用琥珀色表示。</text>
+      </svg>
+    </div>
+    <figcaption>Prism 不直接替代群聊、在线文档、Git 或 PACE，而是通过适配器把它们纳入统一的项目上下文与任务编排；Agent 只获得当前任务所需的受控能力，代码、文档和流水线仍由各源系统负责。</figcaption>
+  </figure>
+
+  <section class="contracts" aria-label="关键架构边界">
+    <article class="contract">
+      <h2>Prism ↔ 群聊 / 文档</h2>
+      <p>连接器负责身份、消息与文档同步；控制面负责把外部内容映射到项目和需求，Agent 不直接持有外部应用凭证。</p>
+    </article>
+    <article class="contract">
+      <h2>Prism ↔ Git / MR</h2>
+      <p>工作区完成源码操作，Git 适配器创建 MR 并接收 Review 事件；Release 与需求记录保存分支、Commit 和审查关联。</p>
+    </article>
+    <article class="contract">
+      <h2>Prism ↔ PACE / 预览</h2>
+      <p>Prism 按 Commit 触发流水线并消费状态；PACE 负责构建和部署，现有预览网关与 Chrome 测试桥负责验证。</p>
+    </article>
+    <article class="contract">
+      <h2>Prism ↔ Agent / 模型</h2>
+      <p>包装层组合角色、知识、Skill、MCP 和权限，再调用 Provider；模型账号与外部系统凭证不进入专家模板。</p>
+    </article>
+  </section>
+
+  <aside class="scope"><strong>与上一张图的关系：</strong>上一张是业务协作流程，描述工作与反馈的顺序；本张是系统集成架构，描述组件归属、接口边界和数据流向。两张图应一起作为后续实现讨论的基线。</aside>
+</main>

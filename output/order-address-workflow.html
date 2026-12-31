@@ -1,0 +1,96 @@
+<div id="address-workflow">
+<style>
+#address-workflow{container-type:inline-size;--m:var(--viz-series-1,LinkText);--p:var(--viz-series-2,CanvasText);--ink:var(--foreground,CanvasText);--paper:var(--background,Canvas);--soft:color-mix(in srgb,var(--ink) 75%,var(--paper));color:var(--ink);line-height:1.48}
+#address-workflow *{box-sizing:border-box}
+#address-workflow .brief{padding:4px 76px 14px 2px}
+#address-workflow h2{font-size:1.27rem;font-weight:600;margin:0 0 4px}
+#address-workflow .criteria{color:var(--soft);font-size:.94rem}
+#address-workflow .map{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 74px minmax(0,1fr);row-gap:23px;padding:0 21px 2px}
+#address-workflow .map{--gap:30px;--rail:19px;row-gap:var(--gap)}
+#address-workflow .m,#address-workflow .p{position:relative;--line:color-mix(in srgb,var(--c) 74%,var(--ink))}
+#address-workflow .node::before,#address-workflow .fork::before{content:"";position:absolute;bottom:100%;left:50%;height:var(--gap);border-left:2px solid var(--line);transform:translateX(-1px)}
+#address-workflow .node::after,#address-workflow .fork>div::before{content:"";position:absolute;bottom:calc(100% + 1px);left:50%;transform:translateX(-50%);border:6px solid transparent;border-bottom:0;border-top:8px solid var(--line)}
+#address-workflow .fork>div{position:relative}
+#address-workflow .fork::before{bottom:calc(100% + var(--gap) * .55);height:calc(var(--gap) * .45)}
+#address-workflow .fork .split,#address-workflow .fork .join{position:absolute;left:calc(25% - 2.25px);right:calc(25% - 2.25px);height:calc(var(--gap) * .55);border-inline:2px solid var(--line)}
+#address-workflow .split{bottom:100%;border-top:2px solid var(--line);border-radius:6px 6px 0 0}
+#address-workflow .join{top:100%;border-bottom:2px solid var(--line);border-radius:0 0 6px 6px}
+#address-workflow .m.review::before{height:calc(var(--gap) * .45 + 2px)}
+#address-workflow .loop{position:absolute;top:calc(-1 * var(--gap) - 30px);bottom:50%;width:var(--rail);border:2px dashed var(--line);pointer-events:none}
+#address-workflow .m .loop{right:calc(100% + 1px);border-right:none;border-radius:8px 0 0 8px}
+#address-workflow .p .loop{left:calc(100% + 1px);border-left:none;border-radius:0 8px 8px 0}
+#address-workflow .loop::before{content:"";position:absolute;top:-6px;border-block:5px solid transparent}
+#address-workflow .m .loop::before{right:-1px;border-left:7px solid var(--line)}
+#address-workflow .p .loop::before{left:-1px;border-right:7px solid var(--line)}
+#address-workflow .m{--c:var(--m);grid-column:1}
+#address-workflow .p{--c:var(--p);grid-column:3}
+#address-workflow .m,#address-workflow .p{--tone:color-mix(in srgb,var(--c) 69%,var(--ink));--wash:color-mix(in srgb,var(--c) 6%,var(--paper));--edge:color-mix(in srgb,var(--c) 38%,var(--paper));text-align:center;min-width:0;overflow-wrap:anywhere}
+#address-workflow .lane{border-bottom:2px solid var(--c);padding:7px 3px 9px;display:grid;align-content:center;gap:2px}
+#address-workflow h3{font-size:1.18rem;color:var(--tone);margin:0;font-weight:650}
+#address-workflow .stage{grid-column:2;align-self:center;display:grid;justify-items:center;text-align:center;gap:4px;color:var(--soft);font-size:.9rem;font-weight:500}
+#address-workflow .stage svg{width:18px;height:18px}
+#address-workflow .node,#address-workflow .fork>div{display:flex;flex-direction:column;justify-content:center;padding:9px 7px;gap:3px;background:var(--wash);border:1px solid var(--edge);border-radius:9px}
+#address-workflow b{font-weight:600;line-height:1.45}
+#address-workflow .detail{font-size:.92rem;color:var(--soft);line-height:1.5}
+#address-workflow .fork{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+#address-workflow .fork>div{padding:9px 3px}
+#address-workflow .stage.dev{gap:1px}
+#address-workflow .code{display:grid;grid-template-columns:1fr 1fr;margin-top:4px;padding-top:6px;border-top:1px solid var(--edge);gap:0}
+#address-workflow .code>span+span{border-left:1px solid var(--edge)}
+#address-workflow .code em{display:block;color:var(--tone);font-weight:500;font-style:normal}
+#address-workflow .return{font-size:.86rem;color:var(--tone);font-weight:500}
+#address-workflow .end{background:color-mix(in srgb,var(--c) 12%,var(--paper));border-color:color-mix(in srgb,var(--c) 58%,var(--paper))}
+#address-workflow .future{border-top:1px dashed var(--border);margin-top:14px;padding:10px 2px 1px;display:flex;align-items:baseline;gap:10px;color:var(--soft);font-size:.9rem}
+#address-workflow .future b{flex:none;color:var(--ink)}
+@container(max-width:560px){
+ #address-workflow .map{grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr);padding-inline:13px;--rail:12px;--gap:24px}
+ #address-workflow .fork .split,#address-workflow .fork .join,#address-workflow .fork>div:nth-child(2)::before{display:none}
+ #address-workflow .fork::before{bottom:100%;height:var(--gap)}
+ #address-workflow .m.review::before{height:var(--gap)}
+ #address-workflow .stage{font-size:12px;gap:2px}
+ #address-workflow .brief{padding-right:48px}
+ #address-workflow .fork{gap:6px;grid-template-columns:1fr}
+ #address-workflow .fork>div{padding:6px 2px}
+ #address-workflow .node{padding:7px 4px}
+ #address-workflow .code{grid-template-columns:1fr;gap:3px}
+ #address-workflow .code>span+span{border-left:0}
+ #address-workflow .code em{display:inline;margin-right:3px}
+ #address-workflow .detail,#address-workflow .return{font-size:12px}
+ #address-workflow .map b{font-size:13px}
+ #address-workflow h3{font-size:15px}
+ #address-workflow .future{flex-wrap:wrap;gap:4px}
+}
+</style>
+<div class="brief">
+  <h2>订单详情页改版 · 修改收货地址</h2>
+  <div class="criteria">发货前可修改，保存后刷新仍显示新地址。发货后禁止修改。</div>
+</div>
+<div class="map" role="group" aria-label="两条工作流分别从上往下读，虚线表示测试失败后退回开发">
+  <div class="lane m"><h3>Multica</h3><span class="detail">小队分派子任务</span></div>
+  <div class="stage"><i data-lucide="route" aria-hidden="true"></i>示例</div>
+  <div class="lane p"><h3>棱镜 Prism</h3><span class="detail">团队共享需求环境</span></div>
+  <div class="m node"><b>产品经理在看板建任务</b><span class="detail">写明修改条件和验收标准，指派给小队</span></div>
+  <div class="stage"><i data-lucide="clipboard-list" aria-hidden="true"></i>产品</div>
+  <div class="p node"><b>产品经理在目标发布下建需求</b><span class="detail">写明业务规则，启动独立开发环境</span></div>
+  <div class="m node"><b>设计师在任务中附交互稿</b><span class="detail">标出编辑弹窗和已发货时的禁用状态</span></div>
+  <div class="stage"><i data-lucide="pen-tool" aria-hidden="true"></i>设计</div>
+  <div class="p node"><b>设计师在预览页选中地址栏</b><span class="detail">批注按钮位置，附上弹窗和禁用样式</span></div>
+  <div class="m node"><b>队长 Agent 拆成两个子任务</b><span class="detail">前后端约定接口后，可分开开发</span></div>
+  <div class="stage"><i data-lucide="git-fork" aria-hidden="true"></i>分工</div>
+  <div class="p node"><b>研发在需求会话中确认接口</b><span class="detail">成员发出开发指令，项目 Agent 接手</span></div>
+  <div class="m fork">
+    <div><b>前端 Agent</b><span class="detail">实现弹窗与保存<br>提交前端 PR</span></div>
+    <div><b>后端 Agent</b><span class="detail">校验发货状态<br>提交接口 PR</span></div>
+    <span class="split" aria-hidden="true"></span><span class="join" aria-hidden="true"></span>
+  </div>
+  <div class="stage dev"><i data-lucide="code-xml" aria-hidden="true"></i>开发</div>
+  <div class="p node"><b>同一 Agent 修改两个仓库</b><div class="code detail"><span><em>前端</em>弹窗与保存</span><span><em>后端</em>发货校验与写库</span></div></div>
+  <div class="m node review"><span class="loop" aria-hidden="true"></span><b>测试人员联调两个子任务</b><span class="detail">检查 PR 与 CI，在测试环境验证保存和禁改</span><span class="return">失败时将复现步骤发回对应子任务</span></div>
+  <div class="stage"><i data-lucide="flask-conical" aria-hidden="true"></i>测试</div>
+  <div class="p node review"><span class="loop" aria-hidden="true"></span><b>测试人员在 Chrome 确认用例</b><span class="detail">Agent 验证刷新和禁改，记录截图与请求</span><span class="return">失败时带证据发起修复并复测</span></div>
+  <div class="m node end"><b>产品验收，研发合并两个 PR</b><span class="detail">确认子任务结果，关闭主任务</span></div>
+  <div class="stage"><i data-lucide="git-merge" aria-hidden="true"></i>交付</div>
+  <div class="p node end"><b>产品在预览页验收，研发申请合入</b><span class="detail">管理员核对两个仓库的提交，合入发布分支</span></div>
+</div>
+<div class="future"><b>棱镜规划中</b><span>群聊讨论 → 数字员工整理草稿 → 成员在平台确认后才开始开发</span></div>
+</div>
